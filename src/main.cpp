@@ -176,11 +176,17 @@ struct Board {
         }
         return hash(false);
     }
-    void pseudo(std::vector<Move>& out) const {
+    enum class MoveMode { All, CapturesAndPromotions };
+
+    void pseudo(std::vector<Move>& out, MoveMode mode=MoveMode::All) const {
         out.clear(); const int us=side;
         static const int kn[8]={33,31,18,14,-14,-18,-31,-33};
         static const int dirs[8]={16,-16,1,-1,15,17,-15,-17};
-        auto add=[&](int a,int b,int promo=0){out.push_back(Move{uint8_t(a),uint8_t(b),uint8_t(promo)});};
+        auto add = [&](int from, int to, int promo=0) {
+            const bool enPassant = to == ep && sq[from] == us * PAWN && (from & 7) != (to & 7);
+            if (mode == MoveMode::All || promo || sq[to] || enPassant)
+                out.push_back(Move{uint8_t(from), uint8_t(to), uint8_t(promo)});
+        };
         for(int s=0;s<128;++s){if(s&0x88){s+=7;continue;}int p=sq[s];if(!p||sideOf(p)!=us)continue;int t=typeOf(p);
           if(t==PAWN){int d=us==1?16:-16,rank=s>>4,to=s+d;
             if(!(to&0x88)&&!sq[to]){if((to>>4)==(us==1?7:0)){for(int pr:{QUEEN,ROOK,BISHOP,KNIGHT})add(s,to,pr);}else{add(s,to);int t2=s+2*d;if(rank==(us==1?1:6)&&!sq[t2])add(s,t2);}}
@@ -190,8 +196,8 @@ struct Board {
           else {int first=t==BISHOP?4:t==ROOK?0:0,last=t==BISHOP?8:t==ROOK?4:8;for(int i=first;i<last;++i){int q=s+dirs[i];while(!(q&0x88)){if(sideOf(sq[q])==us)break;add(s,q);if(sq[q])break;q+=dirs[i];}}}
         }
     }
-    void legal(std::vector<Move>& out, bool firstOnly=false) {
-        std::vector<Move> p;pseudo(p);out.clear();out.reserve(p.size());int us=side;
+    void legal(std::vector<Move>& out, bool firstOnly=false, MoveMode mode=MoveMode::All) {
+        std::vector<Move> p;pseudo(p,mode);out.clear();out.reserve(p.size());int us=side;
         for(Move m:p){Undo u=make(m,false);bool ok=!inCheck(us);unmake(m,u);if(ok){out.push_back(m);if(firstOnly)return;}}
     }
 };
@@ -203,6 +209,7 @@ struct ChipOptions {
     int singularChecks = 1;
     int rootAlternatives = 3;
     int jobNodes = 8000;
+    bool extendOpponentHung = false;
 };
 
 struct EvalParams {
@@ -606,6 +613,7 @@ struct Shared {
     std::atomic<uint64_t> nodes{0}, hostNodes{0}, chipNodes{0}, chipQnodes{0}, chipProbes{0}, cutoffs{0};
     std::atomic<uint64_t> chipMatingChecks{0}, chipSingularChecks{0};
     std::atomic<uint64_t> chipAborts{0}, chipOffsetProbes{0}, chipRootExtensions{0}, chipPawnExtensions{0};
+    std::atomic<uint64_t> chipCaptureMode{0}, chipHungExtensions{0};
     std::atomic<uint64_t> threatProbes{0}, envelopeHits{0};
     std::atomic<uint64_t> workerTtImports{0};
     std::atomic<uint64_t> nearDraws{0}, endgameHits{0};
@@ -845,6 +853,17 @@ public:
 
     enum CheckKind { MatingCheck = 1, SingularCheck = 2 };
 
+    static bool hasSimplyHungPiece(const Board& b, int side) {
+        for (int square = 0; square < 128; ++square) {
+            if (square & 0x88) { square += 7; continue; }
+            int piece = b.sq[square];
+            if (sideOf(piece) == side && typeOf(piece) != KING
+                && b.attacked(square, -side) && !b.attacked(square, side))
+                return true;
+        }
+        return false;
+    }
+
     // Run on the position after a checking move. The defender's other legal
     // replies are searched normally even when the king has no escape square.
     static int chipCheckKind(Board& b, Move move, bool allowMating, bool allowSingular) {
@@ -875,14 +894,7 @@ public:
         if (escapes == 1 || queenContact || rookContact) return SingularCheck;
         // An attacked, undefended piece is a conservative approximation of
         // the chip's apparent-safe-capture (hung piece) signal.
-        for (int square = 0; square < 128; ++square) {
-            if (square & 0x88) { square += 7; continue; }
-            int piece = b.sq[square];
-            if (sideOf(piece) == defendingSide && typeOf(piece) != KING
-                && b.attacked(square, -defendingSide) && !b.attacked(square, defendingSide))
-                return SingularCheck;
-        }
-        return 0;
+        return hasSimplyHungPiece(b, defendingSide) ? SingularCheck : 0;
     }
 
     static int recaptureExtension(Move move, Move previous, int victim, bool check, int budget) {
@@ -910,6 +922,12 @@ public:
             --extBudget;
             shared->chipPawnExtensions.fetch_add(1, std::memory_order_relaxed);
         }
+        if (opt.chip.extendOpponentHung && depth == 0 && qdepth == 0 && extBudget > 0
+            && hasSimplyHungPiece(b, -b.side)) {
+            ++depth;
+            --extBudget;
+            shared->chipHungExtensions.fetch_add(1, std::memory_order_relaxed);
+        }
         countNode(depth > 0 ? shared->chipNodes : shared->chipQnodes, ply);
         if (shouldStop()) return false;
 
@@ -918,9 +936,25 @@ public:
         const bool draw = b.half >= 100 || b.insufficientMaterial() || repetition;
         const bool standPat = !draw && !endgameEligible(b) && depth <= 0 && !check
             && staticEvaluation(b) >= threshold;
+        const int sideIndex = b.side > 0 ? 0 : 1;
+        const bool allowMating = checks.mating[sideIndex] > 0;
+        const bool allowSingular = checks.singular[sideIndex] > 0;
+        const bool repetitionLookahead = opt.historicalDraws && opt.chip.repetitionLookahead
+            && (!job || !job->ignoreRepetition) && b.half >= 7 && threshold <= DRAW_TIE_LIMIT;
+        const bool capturesOnly = depth <= 0 && !check && !draw && !standPat
+            && !allowMating && !allowSingular && !repetitionLookahead;
         std::vector<Move> moves;
-        b.legal(moves, draw || standPat);
-        if (moves.empty()) return (check ? -MATE + ply : drawValue(b)) >= threshold;
+        b.legal(moves, draw || standPat,
+                capturesOnly ? Board::MoveMode::CapturesAndPromotions : Board::MoveMode::All);
+        if (capturesOnly) {
+            shared->chipCaptureMode.fetch_add(1, std::memory_order_relaxed);
+            if (moves.empty()) {
+                std::vector<Move> first;
+                b.legal(first, true);
+                if (first.empty()) return drawValue(b) >= threshold;
+            }
+        }
+        if (!capturesOnly && moves.empty()) return (check ? -MATE + ply : drawValue(b)) >= threshold;
         if (draw) return drawValue(b, repetition) >= threshold;
         auto known = endgameValue(b, ply);
         if (known && *known >= threshold) return true;
@@ -960,9 +994,6 @@ public:
             });
         }
 
-        const int sideIndex = b.side > 0 ? 0 : 1;
-        const bool allowMating = checks.mating[sideIndex] > 0;
-        const bool allowSingular = checks.singular[sideIndex] > 0;
         for (Move move : moves) {
             int victim = capturedPiece(b, move);
             bool quietQmove = quiescence && !check && !victim && !move.promo;
@@ -1483,6 +1514,8 @@ struct Engine {
                               << " chip_aborts=" << s->chipAborts.load() << " chip_offset_probes=" << s->chipOffsetProbes.load()
                               << " chip_root_extensions=" << s->chipRootExtensions.load()
                               << " chip_pawn_extensions=" << s->chipPawnExtensions.load()
+                              << " chip_capture_mode=" << s->chipCaptureMode.load()
+                              << " chip_hung_extensions=" << s->chipHungExtensions.load()
                               << " threat_probes=" << s->threatProbes.load() << " envelope_hits=" << s->envelopeHits.load()
                               << " worker_tt_imports=" << s->workerTtImports.load()
                               << " near_draws=" << s->nearDraws.load() << " endgame_hits=" << s->endgameHits.load()
@@ -1609,6 +1642,23 @@ static bool searchSuite() {
     if (searcher.searchChip(board, 0, -INF, INF, 0, 0, {}) != 0
         || searcher.chipAtLeast(board, 0, 1, 0, 0, {}, {})) {
         std::cerr << "chip quiescence did not recognize stalemate\n";
+        return false;
+    }
+
+    if (!board.setFen("7k/P7/8/3pP3/8/8/8/K7 w - d6 0 1")) return false;
+    board.legal(replies, false, Board::MoveMode::CapturesAndPromotions);
+    if (replies.size() != 5 || !std::any_of(replies.begin(), replies.end(), [](Move move) {
+            return moveUci(move) == "e5d6";
+        })) {
+        std::cerr << "chip capture mode omitted an en passant capture or a promotion\n";
+        return false;
+    }
+    if (!board.setFen("7k/1r6/8/8/8/8/8/KQ6 w - - 0 1")) return false;
+    searcher.opt.chip.extendOpponentHung = true;
+    searcher.chipAtLeast(board, 0, 1, 0, 1, {}, {});
+    searcher.opt.chip.extendOpponentHung = false;
+    if (!shared.chipHungExtensions.load()) {
+        std::cerr << "configured chip hung-piece extension did not fire\n";
         return false;
     }
 
@@ -1817,12 +1867,12 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\nuciok"<<std::endl;}
       else if(cmd=="isready")std::cout<<"readyok"<<std::endl;
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
         if(k=="mode"){if(val=="1997"||val=="Unrestricted"||val=="Deterministic")e.opt.mode=val;}
         else if(k=="threads")e.opt.threads=std::clamp(std::stoi(val),1,32);else if(k=="hash")e.opt.hashMB=std::clamp(std::stoi(val),1,4096);else if(k=="ownbook")e.opt.ownBook=lower(val)=="true";else if(k=="bookfile"){e.opt.bookFile=val;e.invalidateBook();}else if(k=="extended book file"){e.opt.extendedBookFile=val;e.invalidateBook();}else if(k=="book override file"){e.opt.bookOverrideFile=val;e.invalidateBook();}else if(k=="historical draws")e.opt.historicalDraws=lower(val)=="true";else if(k=="three piece endgames")e.opt.threePieceEndgames=lower(val)=="true";else if(k=="diagnostics")e.opt.diagnostics=lower(val)=="true";else if(k=="move overhead")e.opt.moveOverhead=std::clamp(std::stoi(val),0,5000);else if(k=="deterministic nodes")e.opt.detNodes=std::max<uint64_t>(1,std::stoull(val));else if(k=="throughput limit")e.opt.throughput=std::stoull(val);
-        else if(k=="chip repetition lookahead")e.opt.chip.repetitionLookahead=lower(val)=="true";else if(k=="chip square arbitration")e.opt.chip.squareArbitration=lower(val)=="true";else if(k=="chip mating checks")e.opt.chip.matingChecks=std::clamp(std::stoi(val),0,4);else if(k=="chip singular checks")e.opt.chip.singularChecks=std::clamp(std::stoi(val),0,4);
+        else if(k=="chip repetition lookahead")e.opt.chip.repetitionLookahead=lower(val)=="true";else if(k=="chip square arbitration")e.opt.chip.squareArbitration=lower(val)=="true";else if(k=="chip opponent hung extension")e.opt.chip.extendOpponentHung=lower(val)=="true";else if(k=="chip mating checks")e.opt.chip.matingChecks=std::clamp(std::stoi(val),0,4);else if(k=="chip singular checks")e.opt.chip.singularChecks=std::clamp(std::stoi(val),0,4);
         else if(k=="pawn value")e.opt.eval.pawn=std::stoi(val);else if(k=="knight value")e.opt.eval.knight=std::stoi(val);else if(k=="bishop value")e.opt.eval.bishop=std::stoi(val);else if(k=="rook value")e.opt.eval.rook=std::stoi(val);else if(k=="queen value")e.opt.eval.queen=std::stoi(val);else if(k=="bishop pair")e.opt.eval.bishopPair=std::stoi(val);else if(k=="doubled pawn")e.opt.eval.doubledPawn=std::stoi(val);else if(k=="isolated pawn")e.opt.eval.isolatedPawn=std::stoi(val);else if(k=="passed pawn")e.opt.eval.passedPawn=std::stoi(val);else if(k=="pawn advance")e.opt.eval.pawnAdvance=std::stoi(val);else if(k=="passed advance")e.opt.eval.passedAdvance=std::stoi(val);else if(k=="backward pawn")e.opt.eval.backwardPawn=std::stoi(val);else if(k=="pawn majority")e.opt.eval.pawnMajority=std::stoi(val);else if(k=="historical extensions")e.opt.historicalExtensions=lower(val)=="true";else if(k=="chip root alternatives")e.opt.chip.rootAlternatives=std::clamp(std::stoi(val),0,3);else if(k=="chip job nodes")e.opt.chip.jobNodes=std::clamp(std::stoi(val),0,1000000);else if(k=="root evaluation generator")e.opt.rootEvaluation=lower(val)=="true";else if(k=="deep blue rook files")e.opt.eval.deepBlueRookFiles=lower(val)=="true";else if(k=="rook open file")e.opt.eval.rookOpen=std::stoi(val);else if(k=="rook seventh")e.opt.eval.rookSeventh=std::stoi(val);else if(k=="semi open rook")e.opt.eval.semiOpenRook=std::stoi(val);else if(k=="king shelter")e.opt.eval.kingShelter=std::stoi(val);else if(k=="king attack")e.opt.eval.kingAttack=std::stoi(val);else if(k=="pinned piece")e.opt.eval.pinnedPiece=std::stoi(val);else if(k=="central control")e.opt.eval.centralControl=std::stoi(val);else if(k=="tempo")e.opt.eval.tempo=std::stoi(val);else if(k=="outpost")e.opt.eval.outpost=std::stoi(val);else if(k=="mobility")e.opt.eval.mobility=std::stoi(val);
       }
       else if(cmd=="ucinewgame"){e.stop();}
