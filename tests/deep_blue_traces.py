@@ -2,6 +2,7 @@
 """Record NeoBlue's fixed-budget traces on the two published Deep Blue Jr. positions."""
 
 import argparse
+import json
 import pathlib
 
 try:
@@ -12,10 +13,14 @@ except ImportError:
     raise SystemExit("Install the optional dependency: python -m pip install python-chess")
 
 
-# Campbell, Hoane & Hsu (2002), Tables 2 and 3. Entries start at iteration 6.
+TECHNICAL_POSITIONS = json.loads((pathlib.Path(__file__).resolve().parents[1]
+                                  / "data" / "ibm-junior-depths.json").read_text(encoding="utf-8"))
+FIRST_ITERATION = TECHNICAL_POSITIONS["first_iteration"]
+COMBINED_RANGE_WIDTH = TECHNICAL_POSITIONS["combined_range_width"]
 REFERENCE = {
-    (2, 37, chess.WHITE): ((5, 5, 11, 15, 17, 20, 23), (11, 11, 17, 21, 23, 26, 29)),
-    (5, 11, chess.BLACK): ((5, 5, 10, 16, 19, 20, 24), (11, 11, 16, 22, 25, 26, 30)),
+    (row["game"], row["turn"], row["side"] == "white"):
+        (row["maximum_host"], row["minimum_estimated_combined"])
+    for row in TECHNICAL_POSITIONS["positions"]
 }
 
 
@@ -50,11 +55,11 @@ def trace_position(engine, key, board, recorded, nodes):
                 continue
             fields = dict(field.split("=", 1) for field in trace.split()[1:])
             depth = int(fields["depth"])
-            index = depth - 6
+            index = depth - FIRST_ITERATION
             host, combined = "-", "-"
             if 0 <= index < len(host_depths):
                 host = host_depths[index]
-                combined = f"{combined_lows[index]}-{combined_lows[index] + 10}"
+                combined = f"{combined_lows[index]}-{combined_lows[index] + COMBINED_RANGE_WIDTH}"
             engine_nodes = sum(int(fields[field]) for field in (
                 "host_search_nodes", "chip_tail_search_nodes", "chip_tail_qnodes"
             ))

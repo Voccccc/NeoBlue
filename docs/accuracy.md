@@ -20,6 +20,14 @@ The default run samples every fourth Deep Blue turn in each game, for 67 positio
 
 The visit limit uses NeoBlue's software counts. The Deep Blue Jr. combined-depth figures are estimates, and the benchmark only compares them at matching iteration numbers. The report includes how often host search, chip jobs, threat probes, near draws, and endgame probes were active. Book coverage depends on the supplied sources. Match-move agreement is evidence about this set of positions and is separate from the chess-rule checks and search traces. [IBM system paper, tables 2–3](https://doi.org/10.1016/S0004-3702%2801%2900129-1) · [Campbell on game 2's book](https://s3data.computerhistory.org/chess/knowledge-discovery-in-deep-blue.campbell-murray.1997.acm.062303048.pdf) · [Game 5 match-log excerpt](https://en.chessbase.com/post/komodo-8-deep-blue-revisited-part-three)
 
+## Historical rankings and PVs
+
+`--rank-depth DEPTH` runs a separate book-off search for each legal root move from the full game history. Tied scores have a best and worst possible rank. Top-1/3/5 counts therefore show a lower and upper bound. A ranked position contributes only if every legal candidate completed the requested depth. This diagnostic is distinct from the unrestricted top-one move. The report shows how often the unrestricted leader scored highest under the separate searches.
+
+`--repeat` checks two unrestricted searches for identical completed depths, moves, scores, PVs, diagnostics, and visit counts. Timing and NPS stay outside the reproducibility check. Depth sensitivity compares only positions completing both iterations. Book reporting isolates direct NeoBlue book moves, search with book offsets, and search without offsets, and separates the paths Campbell identifies in the match from unknown historical paths.
+
+`--ibm-telemetry data/ibm-1997-history.json.gz` pairs the replay with the archive. It requires matching played positions, compares the leading move and common PV prefix at overlapping nominal iterations, and omits provisional, timed-out and discarded-ponder scores from that comparison. The JSON also retains the unmerged IBM score and NeoBlue score where paired. The archive work counters remain distinct from software visit counts. [Milestone 1 protocol and audit](../MILESTONE-1.md)
+
 ## Reference games by revision
 
 `--reference-games` adds three book-off comparisons. Each uses the same NeoBlue settings and visit caps as the primary replay. Reports retain full replay positions, PGN checksums, per-game counts, the first completed iteration led by the recorded move, candidate score comparisons where requested, and a separate summary from move 13 onward. Move 13 is a reporting cutoff. The engines' actual book exit varied by game.

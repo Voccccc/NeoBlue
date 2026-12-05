@@ -30,7 +30,9 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME opening_import COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/opening_import.py)
   add_test(NAME accuracy_benchmark COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/accuracy_benchmark.py $<TARGET_FILE:neoblue>
-    --reference-games --stride 260 --depths 1 2 --score-depth 2 --book-through 2 --nodes 15000 --trace-nodes 20000
+    --reference-games --stride 260 --depths 1 2 --score-depth 2 --rank-depth 1 --repeat
+    --book-through 2 --nodes 15000 --trace-nodes 20000
+    --ibm-telemetry ${CMAKE_CURRENT_SOURCE_DIR}/data/ibm-1997-history.json.gz
     --jobs 2 --require-behavior-checks)
   set_tests_properties(opening_import accuracy_benchmark PROPERTIES SKIP_RETURN_CODE 77)
 endif()

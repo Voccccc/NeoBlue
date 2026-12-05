@@ -11,6 +11,10 @@
       "cleaned": {
         "url": "https://web.archive.org/web/20080625115940id_/http://www.research.ibm.com/deepblue/watch/html/game1clean.log",
         "sha256": "bbbe984b8f027e7581a093e51ee65f55e4545183b9dde8782a4c27861ed2c6bc"
+      },
+      "pgn": {
+        "url": "https://web.archive.org/web/20080701232743id_/http://www.research.ibm.com/deepblue/watch/html/game1pgn.txt",
+        "sha256": "8d9117e59217e374449045da1d243b04fc80572edacf7f845b480c7dfe4555aa"
       }
     },
     {
@@ -23,6 +27,10 @@
       "cleaned": {
         "url": "https://web.archive.org/web/20080625115940id_/http://www.research.ibm.com/deepblue/watch/html/game2clean.log",
         "sha256": "f275e2e4bff42cd8c0980e004d8e632e70e7471aec6b9a749bbfd5d4d1d5a54a"
+      },
+      "pgn": {
+        "url": "https://web.archive.org/web/20080701232743id_/http://www.research.ibm.com/deepblue/watch/html/game2pgn.txt",
+        "sha256": "5df39dcd0406e514358f90fd298fa65e29feda3a010532b93e41e3465432803b"
       }
     },
     {
@@ -35,6 +43,10 @@
       "cleaned": {
         "url": "https://web.archive.org/web/20080625115940id_/http://www.research.ibm.com/deepblue/watch/html/game3clean.log",
         "sha256": "8585d3a18c5bc102fe65db07533900f5c3ecc77e00b0ee72b36e177dd68a3ebb"
+      },
+      "pgn": {
+        "url": "https://web.archive.org/web/20080701232743id_/http://www.research.ibm.com/deepblue/watch/html/game3pgn.txt",
+        "sha256": "2a3a85dc8aeba9f301ae314e1305a0d1f5c098677ac403fe0dd289d2a4536001"
       }
     },
     {
@@ -47,6 +59,10 @@
       "cleaned": {
         "url": "https://web.archive.org/web/20080625115940id_/http://www.research.ibm.com/deepblue/watch/html/game4clean.log",
         "sha256": "9be6e6ea53b70e9627a7ed39973cf387f79f00128091809bb93dd66026b9ce92"
+      },
+      "pgn": {
+        "url": "https://web.archive.org/web/20080701232743id_/http://www.research.ibm.com/deepblue/watch/html/game4pgn.txt",
+        "sha256": "0964d45233351f95b8d566f7a1570c9ae6655730aa3d8718b1671bc9be00d5b2"
       }
     },
     {
@@ -59,6 +75,10 @@
       "cleaned": {
         "url": "https://web.archive.org/web/20080625115940id_/http://www.research.ibm.com/deepblue/watch/html/game5clean.log",
         "sha256": "17694c3f522e66f4e8031e83ef062aaeb24eb278c8c6dd146c976fa43a7bb4c7"
+      },
+      "pgn": {
+        "url": "https://web.archive.org/web/20080701232743id_/http://www.research.ibm.com/deepblue/watch/html/game5pgn.txt",
+        "sha256": "7f9a865ebe2f384471d84e54f02dd035cdc44564a82044ba81ecda6b644fb339"
       }
     },
     {
@@ -71,6 +91,10 @@
       "cleaned": {
         "url": "https://web.archive.org/web/20080625115940id_/http://www.research.ibm.com/deepblue/watch/html/game6clean.log",
         "sha256": "7f36b5eab8677050229406805ec84735fe77503729878f047fe77d151ebb94ca"
+      },
+      "pgn": {
+        "url": "https://web.archive.org/web/20080701232743id_/http://www.research.ibm.com/deepblue/watch/html/game6pgn.txt",
+        "sha256": "d21a92dee1ff4219c36a5e32cd6a2b557360146025a4bc58098b07a76383c414"
       }
     }
   ],

@@ -6,6 +6,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
+import gzip
 import json
 from pathlib import Path
 import sys
@@ -18,13 +19,14 @@ except ImportError:
     print("Install python-chess with: python -m pip install python-chess", file=sys.stderr)
     raise SystemExit(77)
 
-from deep_blue_traces import REFERENCE
+from deep_blue_traces import COMBINED_RANGE_WIDTH, FIRST_ITERATION, REFERENCE
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MATCH_PGN = ROOT / "data" / "kasparov-deep-blue-1997.pgn"
 SEED_BOOK = ROOT / "data" / "period-repertoire.book"
 MATCH_LOG_EXCERPTS = ROOT / "data" / "ibm-match-log-excerpts.json"
+BOOK_DECISIONS = json.loads((ROOT / "data" / "ibm-book-decisions.json").read_text(encoding="utf-8"))
 BENCHMARK_VERSION = 1
 NEAR_GAP_CP = 15
 LARGE_GAP_CP = 50
@@ -71,6 +73,7 @@ class MatchPosition:
             "game": self.game, "move_number": self.board.fullmove_number,
             "color": chess.COLOR_NAMES[self.board.turn], "fen": self.board.fen(),
             "recorded": self.recorded.uci(), "recorded_san": self.board.san(self.recorded),
+            "history": [move.uci() for move in self.board.move_stack],
             "legal_moves": self.board.legal_moves.count(), "pieces": len(self.board.piece_map()),
         }
 
@@ -173,13 +176,53 @@ def candidate_comparison(best, recorded):
             "best_cp": a["cp"], "recorded_cp": b["cp"]}
 
 
+def score_order(score):
+    if "mate" not in score:
+        return (1, score["cp"])
+    mate = score["mate"]
+    return (2, -mate) if mate > 0 else (0, -mate)
+
+
+def root_ranking(engine, position, rows, depth, nodes):
+    candidates = []
+    for move in sorted(position.board.legal_moves, key=chess.Move.uci):
+        result = analyse(engine, position.board, depth=depth, nodes=nodes,
+                         game=position.game, root_move=move)
+        iteration = result["iterations"].get(depth)
+        candidates.append({"move": move.uci(), "score": iteration["score"] if iteration else None})
+    known = [entry for entry in candidates if entry["score"] is not None]
+    ranking = {"depth": depth, "scored": len(known), "legal": len(candidates),
+               "candidates": candidates, "rank": None}
+    if len(known) != len(candidates):
+        return ranking
+    known.sort(key=lambda entry: score_order(entry["score"]), reverse=True)
+    target = next(entry for entry in known if entry["move"] == position.recorded.uci())
+    key = score_order(target["score"])
+    better = sum(score_order(entry["score"]) > key for entry in known)
+    equal = sum(score_order(entry["score"]) == key for entry in known)
+    ranking["rank"] = [better + 1, better + equal]
+    ranking["gap"] = candidate_comparison(known[0], target)
+    normal = rows.get(depth)
+    ranking["unrestricted_leader_among_best"] = (
+        any(entry["move"] == normal["move"] and score_order(entry["score"]) == score_order(known[0]["score"])
+            for entry in known) if normal else None
+    )
+    return ranking
+
+
 def search_case(engine, position, args):
     result = analyse(engine, position.board, depth=max(args.depths), nodes=args.nodes,
                      game=position.game)
     row = {**position.record(), **result}
     row["first_recorded_leader"] = next((depth for depth, iteration in result["iterations"].items()
                                          if iteration["move"] == row["recorded"]), None)
-    if args.score_depth:
+    if args.rank_depth:
+        row["root_ranking"] = root_ranking(engine, position, result["iterations"], args.rank_depth, args.nodes)
+    if args.repeat:
+        verification = analyse(engine, position.board, depth=max(args.depths), nodes=args.nodes,
+                               game=position.game)
+        row["repeatable"] = result == verification
+    if args.score_depth and args.rank_depth != args.score_depth:
         best = result["iterations"].get(args.score_depth)
         if best is not None and best["move"] == row["recorded"]:
             comparison = {"category": "exact_move"}
@@ -194,16 +237,11 @@ def search_case(engine, position, args):
 
 
 def book_evidence(position):
-    if position.game != 2:
+    if position.game != BOOK_DECISIONS["game"] or chess.COLOR_NAMES[position.board.turn] != BOOK_DECISIONS["side"]:
         return "unknown"
     move = position.board.fullmove_number
-    if move <= 9:
-        return "documented_direct_book"
-    if move <= 17:
-        return "documented_automatic_extended_book"
-    if move <= 19:
-        return "documented_extended_book_bonus"
-    return "documented_search_without_extended_bonus"
+    return next((item["classification"] for item in BOOK_DECISIONS["intervals"]
+                 if item["first"] <= move <= item["last"]), "unknown")
 
 
 def book_case(engine, position, args, baseline_rows):
@@ -217,10 +255,13 @@ def book_case(engine, position, args, baseline_rows):
     baseline_move = baseline["iterations"].get(args.book_depth, {}).get("move")
     enabled_move = (enabled["bestmove"] if enabled["book"]
                     else enabled["iterations"].get(args.book_depth, {}).get("move"))
-    known_offset = {18: 17, 19: 9}.get(position.board.fullmove_number) if position.game == 2 else None
-    return {**record, "historical_book_evidence": book_evidence(position),
+    evidence = book_evidence(position)
+    known_offset = (BOOK_DECISIONS["played_move_bonus_points"].get(str(position.board.fullmove_number))
+                    if evidence == "documented_extended_book_bonus" else None)
+    return {**record, "historical_book_evidence": evidence,
             "historical_offset_cp": known_offset,
             "neoblue_recorded_offset_cp": enabled["book_offsets"].get(record["recorded"]),
+            "neoblue_book_offsets": enabled["book_offsets"],
             "book_off": baseline_move, "book_on": enabled_move, "immediate_book": enabled["book"]}
 
 
@@ -261,6 +302,9 @@ def replay_summary(rows, depths):
                 "completed": len(completed), "attempted": len(cohort)}
 
     paired = [row for row in rows if all(depth in row["iterations"] for depth in depths)]
+    ranked = [row["root_ranking"] for row in rows if "root_ranking" in row]
+    complete_ranks = [entry for entry in ranked if entry["rank"] is not None]
+    comparable_pair = list(zip(depths, depths[1:]))
     return {
         "per_depth": {depth: agreement(rows, depth) for depth in depths},
         "same_positions": {depth: agreement(paired, depth) for depth in depths},
@@ -270,6 +314,30 @@ def replay_summary(rows, depths):
                          for depth in depths},
         "candidate_scores": dict(Counter(row["candidate_comparison"]["category"]
                                          for row in rows if "candidate_comparison" in row)),
+        "depth_sensitivity": {
+            f"{a}_to_{b}": {
+                "paired": len(shared),
+                "leader_changes": sum(row["iterations"][a]["move"] != row["iterations"][b]["move"]
+                                      for row in shared),
+                "agreement_gain": sum(row["iterations"][a]["move"] != row["recorded"]
+                                      and row["iterations"][b]["move"] == row["recorded"] for row in shared),
+                "agreement_loss": sum(row["iterations"][a]["move"] == row["recorded"]
+                                      and row["iterations"][b]["move"] != row["recorded"] for row in shared),
+            }
+            for a, b in comparable_pair
+            for shared in [[row for row in rows if a in row["iterations"] and b in row["iterations"]]]
+        },
+        "repeatability": {"attempted": sum("repeatable" in row for row in rows),
+                          "identical": sum(row.get("repeatable", False) for row in rows)},
+        "root_ranking": {
+            "attempted": len(ranked), "complete": len(complete_ranks),
+            "top_k": {k: {"possible": sum(entry["rank"][0] <= k for entry in complete_ranks),
+                          "certain": sum(entry["rank"][1] <= k for entry in complete_ranks)} for k in (1, 3, 5)},
+            "rank_counts": dict(Counter(entry["rank"][0] for entry in complete_ranks)),
+            "gap_counts": dict(Counter(entry["gap"]["category"] for entry in complete_ranks)),
+            "unrestricted_leader_among_best": sum(entry["unrestricted_leader_among_best"] is True
+                                                  for entry in complete_ranks),
+        },
         "activation": {
             depth: {counter: sum(bool(row["iterations"][depth].get("trace", {}).get(counter))
                                  for row in rows if depth in row["iterations"])
@@ -287,10 +355,23 @@ def book_summary(rows):
                 "matched_off": sum(row["book_off"] == row["recorded"] for row in paired),
                 "matched_on": sum(row["book_on"] == row["recorded"] for row in paired),
                 "immediate_moves": len(immediate),
-                "immediate_matches": sum(row["book_on"] == row["recorded"] for row in immediate)}
+                "immediate_matches": sum(row["book_on"] == row["recorded"] for row in immediate),
+                "enabled_only_matches": sum(row["book_off"] != row["recorded"]
+                                            and row["book_on"] == row["recorded"] for row in paired),
+                "disabled_only_matches": sum(row["book_off"] == row["recorded"]
+                                             and row["book_on"] != row["recorded"] for row in paired)}
 
     groups = sorted({row["historical_book_evidence"] for row in rows})
     return {"all": summarize(rows),
+            "neoblue_immediate_book": summarize([row for row in rows if row["immediate_book"]]),
+            "neoblue_search_only": summarize([row for row in rows if not row["immediate_book"]
+                                              and not row.get("neoblue_book_offsets")]),
+            "neoblue_search_with_offsets": summarize([row for row in rows if not row["immediate_book"]
+                                                      and row.get("neoblue_book_offsets")]),
+            "ibm_documented_book": summarize([row for row in rows if row["historical_book_evidence"] in {
+                "documented_direct_book", "documented_automatic_extended_book"}]),
+            "ibm_documented_search_exclusive": summarize([row for row in rows
+                if row["historical_book_evidence"] == "documented_search_without_extended_bonus"]),
             "by_historical_source": {kind: summarize([row for row in rows
                                                        if row["historical_book_evidence"] == kind])
                                      for kind in groups}}
@@ -299,16 +380,16 @@ def book_summary(rows):
 def reference_comparison(rows, key, recorded):
     host, low = REFERENCE[key]
     paired = []
-    for iteration, (expected_host, low_ply) in enumerate(zip(host, low), 6):
+    for iteration, (expected_host, low_ply) in enumerate(zip(host, low), FIRST_ITERATION):
         measured = rows.get(iteration, {}).get("trace")
         if measured is None:
             continue
         combined = measured["max_combined_ply"]
         paired.append({"iteration": iteration, "expected_host": expected_host,
                        "measured_host": measured["max_host_ply"],
-                       "expected_combined_range": [low_ply, low_ply + 10],
+                       "expected_combined_range": [low_ply, low_ply + COMBINED_RANGE_WIDTH],
                        "measured_combined": combined,
-                       "combined_inside_range": low_ply <= combined <= low_ply + 10})
+                       "combined_inside_range": low_ply <= combined <= low_ply + COMBINED_RANGE_WIDTH})
     archive = MATCH_LEADERS[key]
     return {"deep_blue_jr_same_iteration": paired, "full_match_reference": archive,
             "full_match_same_iteration": [
@@ -358,34 +439,58 @@ def match_log_checks(engine, games, nodes):
             "excerpts": output}
 
 
+def read_json(path):
+    data = path.read_bytes()
+    return json.loads(gzip.decompress(data) if path.suffix == ".gz" else data)
+
+
+def pv_prefix_length(first, second):
+    for index, (a, b) in enumerate(zip(first, second)):
+        if a != b:
+            return index
+    return min(len(first), len(second))
+
+
 def ibm_log_overlap(path, rows):
-    logs = json.loads(path.read_text(encoding="utf-8"))
+    logs = read_json(path)
     scores = {}
     for game, log in enumerate(logs["games"], 1):
         for turn in log["turns"]:
             leaders = {}
             for event in turn["events"]:
                 if (event["kind"] == "score" and event["phase"] == "on_clock"
-                    and event["iteration"] and not event["timeout"] and event.get("pv_first")):
+                    and event.get("scope", "played") == "played"
+                    and event["iteration"] and not event["timeout"]
+                    and not event.get("reused_or_provisional") and event.get("pv_first")):
                     leaders[event["iteration"][0]] = event
-            scores[game, turn["turn"], turn["side"]] = (turn["move"], leaders)
+            scores[game, turn["turn"], turn["side"]] = (turn, leaders)
     compared = []
     for row in rows:
         key = row["game"], row["move_number"], row["color"]
         played, leaders = scores[key]
-        if row["recorded"] != played:
+        if (row["recorded"] != played["move"] or
+            ("position" in played and row.get("history") != played["position"]["history"])):
             raise ValueError(f"IBM telemetry PGN mismatch at {key}")
         board = chess.Board(row["fen"])
         for depth in sorted(leaders.keys() & row["iterations"].keys()):
             leader = leaders[depth]
             if not board.is_legal(chess.Move.from_uci(leader["pv_first"])):
                 continue
-            measured = row["iterations"][depth]["move"]
+            result = row["iterations"][depth]
+            measured = result["move"]
+            pv = leader.get("pv", {}).get("moves")
+            comparable = min(len(pv), len(result["pv"])) if pv else 0
+            prefix = pv_prefix_length(pv, result["pv"]) if comparable else None
             compared.append({"game": key[0], "turn": key[1], "side": key[2], "iteration": depth,
                              "ibm_move": leader["pv_first"], "ibm_line": leader["line"],
-                             "neoblue_move": measured, "agreed": measured == leader["pv_first"]})
+                             "ibm_score_points": leader["score"], "neoblue_score": result["score"],
+                             "neoblue_move": measured, "agreed": measured == leader["pv_first"],
+                             "pv_prefix_plies": prefix, "comparable_pv_plies": comparable})
     return {"input": input_identity(path), "paired": len(compared),
-            "agreed": sum(row["agreed"] for row in compared), "iterations": compared}
+            "agreed": sum(row["agreed"] for row in compared),
+            "sum_prefix_plies": sum(row["pv_prefix_plies"] or 0 for row in compared),
+            "sum_comparable_plies": sum(row["comparable_pv_plies"] for row in compared),
+            "iterations": compared}
 
 
 def behavior_checks(engine, args):
@@ -499,11 +604,19 @@ def print_summary(report):
     if replay["candidate_scores"]:
         print("  candidate comparisons:", ", ".join(f"{name}={n}" for name, n in
                                                     sorted(replay["candidate_scores"].items())))
+    if ranking := replay["root_ranking"]["complete"]:
+        for k, score in replay["root_ranking"]["top_k"].items():
+            print(f"  ranked top-{k}: {score['certain']} to {score['possible']} of {ranking} (ties)")
+    repeat = replay["repeatability"]
+    if repeat["attempted"]:
+        print(f"  repeated search: {repeat['identical']}/{repeat['attempted']} identical")
     print("\nBook on/off")
     book = report["book"]["summary"]["all"]
     print(f"  {book['matched_off']}/{book['paired']} off, {book['matched_on']}/{book['paired']} on | "
           f"{book['immediate_moves']}/{book['positions']} immediate book moves "
           f"({book['immediate_matches']} agreed)")
+    print(f"  matches exclusive to enabled book: {book['enabled_only_matches']} | "
+          f"exclusive to disabled book: {book['disabled_only_matches']}")
     print("\nPublished positions")
     for trace in report["traces"]:
         overlap = len(trace["deep_blue_jr_same_iteration"])
@@ -517,6 +630,8 @@ def print_summary(report):
         print(f"  IBM full-system excerpts: {matched}/{len(excerpts)} with overlapping iterations")
     if overlap := report.get("ibm_log_overlap"):
         print(f"  IBM full-system on-clock coordinate leaders: {overlap['agreed']}/{overlap['paired']} agreed")
+        print(f"  IBM PV agreement: {overlap['sum_prefix_plies']}/{overlap['sum_comparable_plies']} "
+              "comparable plies matched before the first divergence")
     checks = report["behavior_checks"]
     print(f"\nIndependent behavior checks: {sum(check['passed'] for check in checks)}/{len(checks)} passed")
     if "baseline_comparison" in report:
@@ -547,6 +662,9 @@ def parse_args():
     parser.add_argument("--depths", type=int, nargs="+", default=[1, 3, 4])
     parser.add_argument("--score-depth", type=int, default=None,
                         help="compare the recorded candidate's score at this depth; 0 disables it")
+    parser.add_argument("--rank-depth", type=int, default=0,
+                        help="rank every legal move by a separate restricted-root search at this depth")
+    parser.add_argument("--repeat", action="store_true", help="repeat each unrestricted deterministic search")
     parser.add_argument("--stride", type=int, default=4, help="sample every Nth Deep Blue turn per game")
     parser.add_argument("--nodes", type=int, default=500_000, help="per-call replay and book visit cap")
     parser.add_argument("--trace-nodes", type=int, default=1_000_000)
@@ -571,7 +689,7 @@ def parse_args():
     if args.score_depth is None:
         args.score_depth = 3 if 3 in args.depths else max(args.depths)
     if (not all(1 <= depth <= 126 for depth in args.depths)
-        or args.score_depth not in [0, *args.depths]
+        or args.score_depth not in [0, *args.depths] or args.rank_depth not in [0, *args.depths]
         or not 1 <= args.book_depth <= 126 or args.book_through < 0 or args.match_log_nodes < 0
         or min(args.stride, args.nodes, args.trace_nodes, args.hash, args.jobs) < 1 or args.hash > 4096):
         parser.error("invalid depth, score depth, stride, node cap, hash, book range, or job count")
@@ -585,7 +703,7 @@ def parse_args():
 def main():
     args = parse_args()
     games = load_games(args.pgn, 6, 260)
-    previous = json.loads(args.compare.read_text(encoding="utf-8")) if args.compare else None
+    previous = read_json(args.compare) if args.compare else None
     print(f"Replaying {sum(len(game[::args.stride]) for game in games)} of 260 turns "
           f"at depths {', '.join(map(str, args.depths))}.", flush=True)
     with ThreadPoolExecutor(max_workers=min(args.jobs, len(games))) as workers:
@@ -605,7 +723,7 @@ def main():
                    "override_book": input_identity(args.override_book)},
         "settings": {key: getattr(args, key) for key in (
             "depths", "score_depth", "stride", "nodes", "trace_nodes", "book_depth", "book_through",
-            "hash", "option")},
+            "hash", "option", "rank_depth", "repeat")},
         "sources": SOURCES,
         "search": {"summary": replay_summary(search, args.depths), "positions": search},
         "book": {"summary": book_summary(book), "positions": book},
@@ -622,7 +740,11 @@ def main():
     print_summary(report)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        if args.output.suffix == ".gz":
+            data = (json.dumps(report, separators=(",", ":")) + "\n").encode("utf-8")
+            args.output.write_bytes(gzip.compress(data, mtime=0))
+        else:
+            args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"Report written to {args.output}")
     if args.require_behavior_checks and not all(check["passed"] for check in checks):
         raise SystemExit(1)

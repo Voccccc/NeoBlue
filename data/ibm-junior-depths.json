@@ -1,0 +1,14 @@
+{
+  "first_iteration": 6,
+  "combined_range_width": 10,
+  "sources": [
+    "https://doi.org/10.1016/S0004-3702%2801%2900129-1",
+    "https://cdn.aaai.org/Symposia/Spring/1999/SS-99-07/SS99-07-004.pdf"
+  ],
+  "positions": [
+    {"game": 2, "turn": 37, "side": "white", "maximum_host": [5, 5, 11, 15, 17, 20, 23],
+     "minimum_estimated_combined": [11, 11, 17, 21, 23, 26, 29]},
+    {"game": 5, "turn": 11, "side": "black", "maximum_host": [5, 5, 10, 16, 19, 20, 24],
+     "minimum_estimated_combined": [11, 11, 16, 22, 25, 26, 30]}
+  ]
+}

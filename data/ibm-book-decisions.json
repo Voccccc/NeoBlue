@@ -1,0 +1,12 @@
+{
+  "source": "https://s3data.computerhistory.org/chess/knowledge-discovery-in-deep-blue.campbell-murray.1997.acm.062303048.pdf#page=3",
+  "game": 2,
+  "side": "white",
+  "intervals": [
+    {"first": 1, "last": 9, "classification": "documented_direct_book"},
+    {"first": 10, "last": 17, "classification": "documented_automatic_extended_book"},
+    {"first": 18, "last": 19, "classification": "documented_extended_book_bonus"},
+    {"first": 20, "last": 45, "classification": "documented_search_without_extended_bonus"}
+  ],
+  "played_move_bonus_points": {"18": 17, "19": 9}
+}
