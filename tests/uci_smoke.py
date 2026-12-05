@@ -116,7 +116,7 @@ try:
     proc.stdin.write("position startpos\ngo wtime 1600 btime 1600 movestogo 4\n")
     proc.stdin.flush()
     timed_lines = until("bestmove")
-    assert any(line.startswith("info string clock normal_ms=330 hard_ms=503") for line in timed_lines), timed_lines
+    assert any(line.startswith("info string clock normal_ms=170 hard_ms=503") for line in timed_lines), timed_lines
     proc.stdin.write("position startpos\ngo ponder movetime 100\n")
     proc.stdin.flush()
     until("info depth")

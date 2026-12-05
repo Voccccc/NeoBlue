@@ -231,6 +231,7 @@ struct Options {
     bool historicalDraws = true;
     bool threePieceEndgames = true;
     bool rootEvaluation = true;
+    bool logClockReserve = true;
 };
 static bool parseMove(Board& b,const std::string& text,Move& out);
 static std::string moveUci(Move m);
@@ -609,6 +610,14 @@ static int matchMovesRemaining(int fullMove) {
     return 30; // Planning horizon for the final sudden-death period.
 }
 
+static int matchReserveMs(int remaining, int fullMove) {
+    // Rounded median reserves fitted to the logged on-clock normal alarms
+    // in games 1–4. For short GUI clocks cap the reservation at half the balance.
+    const int reserveSeconds = fullMove <= 13 ? 900 : fullMove <= 20 ? 1050
+                             : fullMove <= 40 ? 1500 : fullMove <= 60 ? 1650 : 0;
+    return std::min(remaining / 2, reserveSeconds * 1000);
+}
+
 // Deep Blue Figure 1 uses a two-ply threshold and quarter-ply credits.
 static int cashExtensionCredit(int& mine, int& theirs) {
     const int plies = (std::max(0, theirs - 8) + 3) / 4;
@@ -634,12 +643,14 @@ struct Shared {
     Clock::time_point normalDeadline=Clock::time_point::max(), hardDeadline=Clock::time_point::max();
     bool matchClock=false, pondering=false;
     int normalBudgetMs=-1, hardBudgetMs=-1;
+    int ponderCreditMs=0;
     std::mutex deadlineMutex;
     std::condition_variable ponderChanged;
     uint64_t nodeLimit=0,rateLimit=0;Clock::time_point started=Clock::now();
 
-    void startClock(Clock::time_point now) {
-        normalDeadline = now + std::chrono::milliseconds(normalBudgetMs);
+    void startClock(Clock::time_point now, int priorSearchMs=0) {
+        ponderCreditMs = std::clamp(priorSearchMs, 0, normalBudgetMs);
+        normalDeadline = now + std::chrono::milliseconds(normalBudgetMs - ponderCreditMs);
         hardDeadline = now + std::chrono::milliseconds(hardBudgetMs);
     }
 
@@ -1356,7 +1367,14 @@ struct Engine {
         std::lock_guard<std::mutex> clockLock(active->deadlineMutex);
         if (!active->pondering) return;
         active->pondering = false;
-        if (active->normalBudgetMs >= 0) active->startClock(Clock::now());
+        if (active->normalBudgetMs >= 0) {
+            const auto now = Clock::now();
+            const auto alreadySearched = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - active->started).count();
+            const int credit = active->matchClock
+                ? int(std::min<int64_t>(alreadySearched, active->normalBudgetMs)) : 0;
+            active->startClock(now, credit);
+        }
         active->ponderChanged.notify_all();
     }
     const BookData* bookData() {
@@ -1391,7 +1409,9 @@ struct Engine {
             } else {
                 if (movestogo <= 0) movestogo = s->matchClock ? matchMovesRemaining(root.full) : 30;
                 const int available = std::max(1, remain - opt.moveOverhead);
-                const int reserve = s->matchClock ? remain / 10 : 0;
+                const int reserve = s->matchClock
+                    ? (opt.logClockReserve && root.full <= 60 ? matchReserveMs(remain, root.full) : remain / 10)
+                    : 0;
                 const int normal = (remain - reserve) / std::max(1, movestogo)
                     + increment * 3 / 4 - opt.moveOverhead;
                 s->normalBudgetMs = std::clamp(normal, 1, available);
@@ -1593,7 +1613,8 @@ struct Engine {
             if (opt.diagnostics && s->normalBudgetMs >= 0)
                 std::cout << "info string clock normal_ms=" << s->normalBudgetMs
                           << " hard_ms=" << s->hardBudgetMs << " panic=" << s->panicUsed.load()
-                          << " timeout=" << s->timedOut.load() << std::endl;
+                          << " timeout=" << s->timedOut.load()
+                          << " ponder_credit_ms=" << s->ponderCreditMs << std::endl;
             if (!best) best = rootMoves.front();
             std::cout << "bestmove " << moveUci(best);
             if (bestPv.size() > 1 && bestPv.front() == best)
@@ -1800,6 +1821,11 @@ static bool rookFileSuite() {
 static bool searchControlSuite() {
     using namespace std::chrono_literals;
     const Clock::time_point start{};
+    Shared hit;
+    hit.normalBudgetMs = 199000;
+    hit.hardBudgetMs = 709000;
+    hit.startClock(start, 51000);
+    if (hit.normalDeadline != start + 148s || hit.hardDeadline != start + 709s) return false;
     int mine = 5, theirs = 13;
     if (cashExtensionCredit(mine, theirs) != 2 || mine != 0 || theirs != 5) return false;
     mine = 14;
@@ -1807,6 +1833,8 @@ static bool searchControlSuite() {
     if (cashExtensionCredit(mine, theirs) != 3 || mine != 2 || theirs != 5) return false;
     if (matchMovesRemaining(1) != 40 || matchMovesRemaining(40) != 1 || matchMovesRemaining(41) != 20
         || matchMovesRemaining(60) != 1 || matchMovesRemaining(61) != 30
+        || matchReserveMs(7200000, 13) != 900000 || matchReserveMs(5000000, 20) != 1050000
+        || matchReserveMs(900000, 45) != 450000
         || matchClockDecision(start + 9ms, start + 10ms, start + 30ms, false, false) != ClockDecision::Continue
         || matchClockDecision(start + 10ms, start + 10ms, start + 30ms, false, false) != ClockDecision::Stop
         || matchClockDecision(start + 10ms, start + 10ms, start + 30ms, true, false) != ClockDecision::Panic
@@ -1943,11 +1971,11 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\nuciok"<<std::endl;}
       else if(cmd=="isready")std::cout<<"readyok"<<std::endl;
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
         if(k=="mode"){if(val=="1997"||val=="Unrestricted"||val=="Deterministic")e.opt.mode=val;}
-        else if(k=="threads")e.opt.threads=std::clamp(std::stoi(val),1,32);else if(k=="hash")e.opt.hashMB=std::clamp(std::stoi(val),1,4096);else if(k=="ownbook")e.opt.ownBook=lower(val)=="true";else if(k=="bookfile"){e.opt.bookFile=val;e.invalidateBook();}else if(k=="extended book file"){e.opt.extendedBookFile=val;e.invalidateBook();}else if(k=="book override file"){e.opt.bookOverrideFile=val;e.invalidateBook();}else if(k=="historical draws")e.opt.historicalDraws=lower(val)=="true";else if(k=="three piece endgames")e.opt.threePieceEndgames=lower(val)=="true";else if(k=="diagnostics")e.opt.diagnostics=lower(val)=="true";else if(k=="move overhead")e.opt.moveOverhead=std::clamp(std::stoi(val),0,5000);else if(k=="deterministic nodes")e.opt.detNodes=std::max<uint64_t>(1,std::stoull(val));else if(k=="throughput limit")e.opt.throughput=std::stoull(val);
+        else if(k=="threads")e.opt.threads=std::clamp(std::stoi(val),1,32);else if(k=="hash")e.opt.hashMB=std::clamp(std::stoi(val),1,4096);else if(k=="ownbook")e.opt.ownBook=lower(val)=="true";else if(k=="bookfile"){e.opt.bookFile=val;e.invalidateBook();}else if(k=="extended book file"){e.opt.extendedBookFile=val;e.invalidateBook();}else if(k=="book override file"){e.opt.bookOverrideFile=val;e.invalidateBook();}else if(k=="historical draws")e.opt.historicalDraws=lower(val)=="true";else if(k=="three piece endgames")e.opt.threePieceEndgames=lower(val)=="true";else if(k=="diagnostics")e.opt.diagnostics=lower(val)=="true";else if(k=="log clock reserve")e.opt.logClockReserve=lower(val)=="true";else if(k=="move overhead")e.opt.moveOverhead=std::clamp(std::stoi(val),0,5000);else if(k=="deterministic nodes")e.opt.detNodes=std::max<uint64_t>(1,std::stoull(val));else if(k=="throughput limit")e.opt.throughput=std::stoull(val);
         else if(k=="chip repetition lookahead")e.opt.chip.repetitionLookahead=lower(val)=="true";else if(k=="chip square arbitration")e.opt.chip.squareArbitration=lower(val)=="true";else if(k=="chip opponent hung extension")e.opt.chip.extendOpponentHung=lower(val)=="true";else if(k=="chip mating checks")e.opt.chip.matingChecks=std::clamp(std::stoi(val),0,4);else if(k=="chip singular checks")e.opt.chip.singularChecks=std::clamp(std::stoi(val),0,4);
         else if(k=="pawn value")e.opt.eval.pawn=std::stoi(val);else if(k=="knight value")e.opt.eval.knight=std::stoi(val);else if(k=="bishop value")e.opt.eval.bishop=std::stoi(val);else if(k=="rook value")e.opt.eval.rook=std::stoi(val);else if(k=="queen value")e.opt.eval.queen=std::stoi(val);else if(k=="bishop pair")e.opt.eval.bishopPair=std::stoi(val);else if(k=="doubled pawn")e.opt.eval.doubledPawn=std::stoi(val);else if(k=="isolated pawn")e.opt.eval.isolatedPawn=std::stoi(val);else if(k=="passed pawn")e.opt.eval.passedPawn=std::stoi(val);else if(k=="pawn advance")e.opt.eval.pawnAdvance=std::stoi(val);else if(k=="passed advance")e.opt.eval.passedAdvance=std::stoi(val);else if(k=="backward pawn")e.opt.eval.backwardPawn=std::stoi(val);else if(k=="pawn majority")e.opt.eval.pawnMajority=std::stoi(val);else if(k=="historical extensions")e.opt.historicalExtensions=lower(val)=="true";else if(k=="chip root alternatives")e.opt.chip.rootAlternatives=std::clamp(std::stoi(val),0,3);else if(k=="chip job nodes")e.opt.chip.jobNodes=std::clamp(std::stoi(val),0,1000000);else if(k=="root evaluation generator")e.opt.rootEvaluation=lower(val)=="true";else if(k=="deep blue rook files")e.opt.eval.deepBlueRookFiles=lower(val)=="true";else if(k=="rook open file")e.opt.eval.rookOpen=std::stoi(val);else if(k=="rook seventh")e.opt.eval.rookSeventh=std::stoi(val);else if(k=="semi open rook")e.opt.eval.semiOpenRook=std::stoi(val);else if(k=="king shelter")e.opt.eval.kingShelter=std::stoi(val);else if(k=="king attack")e.opt.eval.kingAttack=std::stoi(val);else if(k=="pinned piece")e.opt.eval.pinnedPiece=std::stoi(val);else if(k=="central control")e.opt.eval.centralControl=std::stoi(val);else if(k=="tempo")e.opt.eval.tempo=std::stoi(val);else if(k=="outpost")e.opt.eval.outpost=std::stoi(val);else if(k=="mobility")e.opt.eval.mobility=std::stoi(val);
       }
