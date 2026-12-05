@@ -65,9 +65,18 @@ To build the extended book from independent historical games, use Python 3.10 or
 python tools/build_extended_book.py -o data/user-extended.book "games/*.pgn"
 ```
 
-Point `Extended Book File` at the generated file. The importer accepts games dated through May 2, 1997, deduplicates copies and gives commentary variations less weight than played moves. Use `--min-elo 0` for a corpus with missing Elo tags and `--mainline-only` to skip variations. The bundled repertoire supplies direct moves. Extended-book coverage depends on the PGNs supplied.
+Point `Extended Book File` at the generated file. The importer accepts games dated through May 2, 1997, removes duplicates and held-out game scores, and gives dated commentary variations less weight than played moves. Use `--min-elo 0` for a corpus with missing Elo tags and `--mainline-only` to skip commentary and annotations.
 
-You can also select `data/period-statistical.book`, the optional 200-game pre-rematch statistical sample. Statistical offsets apply once to decision candidates at the root. See [research](RESEARCH.md), [fidelity](FIDELITY.md), [milestones](ROADMAP.md), and [benchmarks](BENCHMARKS.md) for provenance, current coverage, and results.
+To use the larger, independently sourced milestone 2 books, set the following UCI options. Configure absolute paths in a GUI if its working directory differs from the engine's directory. The previous repertoire remains the default, and `data/period-statistical.book` remains available as the earlier 200-game comparison sample.
+
+```text
+setoption name OwnBook value true
+setoption name BookFile value data/period-theory-repertoire.book
+setoption name Extended Book File value data/period-gm-extended.book
+setoption name Diagnostics value true
+```
+
+With diagnostics enabled, `book_decision` identifies an immediate `repertoire`, `override`, or `extended_auto` move. `book_offset` identifies a candidate whose root search window was adjusted. [Milestone 2 evidence, corpus provenance, and reproduction](MILESTONE-2.md)
 
 ## Draws and endgames
 

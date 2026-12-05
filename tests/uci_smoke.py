@@ -84,25 +84,52 @@ try:
         fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
         overrides.write_text(f"{fen} || g1f3 1\n", encoding="utf-8")
         extended.write_text(f"EXT || {fen} || d2d4 || 50 || auto\n", encoding="utf-8")
+        proc.stdin.write("setoption name Diagnostics value true\n")
         proc.stdin.write("setoption name BookFile value data/period-repertoire.book\n")
         proc.stdin.write(f"setoption name Extended Book File value {extended}\n")
         proc.stdin.write(f"setoption name Book Override File value {overrides}\n")
         proc.stdin.write("position startpos\ngo depth 1\n")
         proc.stdin.flush()
-        assert until("bestmove")[-1] == "bestmove g1f3"
+        lines = until("bestmove")
+        assert lines[-1] == "bestmove g1f3" and "info string book_decision source=override move=g1f3" in lines, lines
         proc.stdin.write("setoption name Book Override File\nposition startpos\ngo depth 1\n")
         proc.stdin.flush()
-        assert until("bestmove")[-1] == "bestmove e2e4"
+        lines = until("bestmove")
+        assert lines[-1] == "bestmove e2e4" and "info string book_decision source=repertoire move=e2e4" in lines, lines
         proc.stdin.write("setoption name BookFile\nposition startpos\ngo depth 1\n")
         proc.stdin.flush()
-        assert until("bestmove")[-1] == "bestmove d2d4"
+        lines = until("bestmove")
+        assert lines[-1] == "bestmove d2d4" and "info string book_decision source=extended_auto move=d2d4" in lines, lines
         extended.write_text(f"EXT || {fen} || d2d4 || 50 || search\n", encoding="utf-8")
         proc.stdin.write(f"setoption name Extended Book File value {extended}\n")
         proc.stdin.write("position startpos\ngo depth 1\n")
         proc.stdin.flush()
         lines = until("bestmove")
         assert lines[-1] == "bestmove d2d4" and "info string opening book" not in lines, lines
+        assert "info string book_offset move=d2d4 cp=50" in lines, lines
+        def restricted_score():
+            proc.stdin.write("position startpos\ngo searchmoves d2d4 depth 1\n")
+            proc.stdin.flush()
+            return next(int(match.group(1)) for line in until("bestmove")
+                        if (match := re.search(r"score cp (-?\d+)", line)))
+
+        positive_score = restricted_score()
+        proc.stdin.write("setoption name OwnBook value false\n")
+        base_score = restricted_score()
+        assert positive_score == base_score + 50, (base_score, positive_score)
+        extended.write_text(f"EXT || {fen} || d2d4 || -30 || search\n", encoding="utf-8")
+        proc.stdin.write(f"setoption name Extended Book File value {extended}\n")
+        proc.stdin.write("setoption name OwnBook value true\n")
+        assert restricted_score() == base_score - 30
+        mate = "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1"
+        extended.write_text(f"EXT || {mate} || g6g7 || -50 || search\n", encoding="utf-8")
+        proc.stdin.write(f"setoption name Extended Book File value {extended}\n")
+        proc.stdin.write(f"position fen {mate}\ngo searchmoves g6g7 depth 1\n")
+        proc.stdin.flush()
+        lines = until("bestmove")
+        assert any("score mate 1 " in line for line in lines), lines
     proc.stdin.write("setoption name OwnBook value false\n")
+    proc.stdin.write("setoption name Diagnostics value false\n")
     proc.stdin.write("setoption name Mode value Unrestricted\n")
     proc.stdin.write("position startpos\ngo infinite\n")
     proc.stdin.flush()

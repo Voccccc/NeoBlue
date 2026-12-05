@@ -2,7 +2,9 @@ cmake_minimum_required(VERSION 3.16)
 project(neoblue VERSION 0.1 LANGUAGES CXX)
 
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/data)
-configure_file(data/period-repertoire.book ${CMAKE_BINARY_DIR}/data/period-repertoire.book COPYONLY)
+foreach(book period-repertoire period-theory-repertoire period-gm-extended)
+  configure_file(data/${book}.book ${CMAKE_BINARY_DIR}/data/${book}.book COPYONLY)
+endforeach()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

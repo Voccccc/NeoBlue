@@ -111,6 +111,7 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
     rows = {}
     traces = {}
     book = False
+    book_source = None
     image = None
     offsets = {}
     root_moves = [root_move] if root_move else None
@@ -120,6 +121,9 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
             message = info.get("string", "")
             if message == "opening book":
                 book = True
+            elif message.startswith("book_decision "):
+                fields = dict(part.split("=", 1) for part in message.split()[1:])
+                book_source = fields["source"]
             elif message.startswith("eval_image "):
                 image = {key: int(value) for key, value in
                          (part.split("=", 1) for part in message.split()[1:])}
@@ -149,7 +153,7 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
     for iteration, row in rows.items():
         if iteration in traces:
             row["trace"] = traces[iteration]
-    return {"bestmove": best.uci(), "book": book, "iterations": rows,
+    return {"bestmove": best.uci(), "book": book, "book_source": book_source, "iterations": rows,
             "evaluation_image": image, "book_offsets": offsets}
 
 
@@ -262,7 +266,8 @@ def book_case(engine, position, args, baseline_rows):
             "historical_offset_cp": known_offset,
             "neoblue_recorded_offset_cp": enabled["book_offsets"].get(record["recorded"]),
             "neoblue_book_offsets": enabled["book_offsets"],
-            "book_off": baseline_move, "book_on": enabled_move, "immediate_book": enabled["book"]}
+            "book_off": baseline_move, "book_on": enabled_move, "immediate_book": enabled["book"],
+            "neoblue_book_source": enabled["book_source"]}
 
 
 def engine_options(engine, args):

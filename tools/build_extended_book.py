@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 import datetime as dt
 import glob
+import gzip
 import hashlib
 import math
 from pathlib import Path
@@ -22,6 +23,7 @@ except ImportError:
 LAST_PREMATCH_DAY = dt.date(1997, 5, 2)
 RESULTS = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}
 REFERENCE_PLAYER = re.compile(r"\b(?:deep[\s-]*(?:blue|thought)|neoblue)\b", re.IGNORECASE)
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def latest_possible_date(raw):
@@ -56,14 +58,27 @@ def annotation(nags):
     return int(bool(nags & {1, 3, 5})) - int(bool(nags & {2, 4, 6, 9}))
 
 
-def game_key(game, board):
+def game_key(board, moves):
     identity = hashlib.blake2b(digest_size=16)
     identity.update(canonical_fen(board).encode("ascii"))
-    for field in ("White", "Black"):
-        identity.update(game.headers.get(field, "").strip().casefold().encode("utf-8") + b"\0")
-    for move in game.mainline_moves():
+    for move in moves:
         identity.update(move.uci().encode("ascii") + b" ")
     return identity.digest()
+
+
+def held_out_scores():
+    # Validation PGNs are read solely to reject full copied scores, even if
+    # names and dates were changed. Genuine opening transpositions stay usable.
+    names = ("kasparov-deep-blue-1997.pgn", "kasparov-deep-blue-1996.pgn",
+             "deep-blue-jr-1997.pgn", "deep-blue-prototype-1995.pgn")
+    scores = set()
+    for filename in names:
+        with (ROOT / "data" / filename).open(encoding="utf-8") as stream:
+            while game := chess.pgn.read_game(stream):
+                if game.errors:
+                    raise ValueError(f"invalid exclusion fixture {filename}")
+                scores.add(game_key(game.board(), game.mainline_moves()))
+    return scores
 
 
 def observations(node, board, plies, include_variations, played_line=True):
@@ -85,27 +100,28 @@ def observations(node, board, plies, include_variations, played_line=True):
 class Evidence:
     count: float = 0.0
     played: int = 0
-    player: float = 0.0
     result: float = 0.0
     recency: float = 0.0
     annotations: float = 0.0
 
     def add(self, played, elo, result, recency, nags):
-        weight = 1.0 if played else 0.25
+        strength = min(2.5, max(.5, 2 ** ((elo - 2400) / 400)))
+        weight = (1.0 if played else 0.25) * strength * (0.5 + 0.5 * recency)
         self.count += weight
         self.played += int(played)
-        self.player += weight * elo
         self.result += weight * (result if played else 0.5)
         self.recency += weight * recency
         self.annotations += weight * nags
 
     def bonus(self, total):
-        frequency = 10.0 * math.log((self.count + 0.5) / (total - self.count + 0.5))
-        player = 0.015 * (self.player / self.count - 2400.0)
-        result = 12.0 * (self.result / self.count - 0.5)
-        recency = 6.0 * (self.recency / self.count - 0.5)
+        relative = 14.0 * math.log((self.count + 0.5) / (max(0.0, total - self.count) + 0.5))
+        absolute = min(22.0, 22.0 * math.log1p(self.played) / math.log1p(2000))
+        result = 20.0 * (self.result / self.count - 0.5)
+        recency = 12.0 * (self.recency / self.count - 0.5)
         nags = 8.0 * self.annotations / self.count
-        return max(-50, min(50, round(frequency + player + result + recency + nags)))
+        confidence = self.count / (self.count + 8)
+        score = confidence * (max(-24.0, min(24.0, relative)) + absolute + result + recency + nags)
+        return max(-50, min(50, round(score)))
 
 
 def build(args):
@@ -113,13 +129,15 @@ def build(args):
     seen = set()
     counts = Counter()
     sources = []
+    excluded_scores = held_out_scores()
     for name in args.pgn:
         with Path(name).open("rb") as raw:
             digest = hashlib.sha256()
             for block in iter(lambda: raw.read(1024 * 1024), b""):
                 digest.update(block)
         sources.append((Path(name).name, digest.hexdigest()))
-        with Path(name).open(encoding="utf-8-sig", errors="replace") as stream:
+        open_pgn = gzip.open if Path(name).suffix == ".gz" else open
+        with open_pgn(name, "rt", encoding="utf-8-sig", errors="replace") as stream:
             while (game := chess.pgn.read_game(stream)) is not None:
                 headers = game.headers
                 date = latest_possible_date(headers.get("Date", ""))
@@ -135,18 +153,32 @@ def build(args):
                     counts["rating"] += 1
                     continue
                 result = RESULTS.get(headers.get("Result"))
-                if result is None or game.errors:
+                if result is None or game.errors or game.board().fen() != chess.STARTING_FEN:
                     counts["invalid"] += 1
                     continue
                 board = game.board()
-                identity = game_key(game, board)
+                if not game.variations:
+                    counts["invalid"] += 1
+                    continue
+                score_fingerprint = game_key(board, game.mainline_moves())
+                if score_fingerprint in excluded_scores:
+                    counts["reference"] += 1
+                    continue
+                names = tuple(headers.get(color, "").strip().casefold() for color in ("White", "Black"))
+                identity = (score_fingerprint, names)
                 if identity in seen:
                     counts["duplicates"] += 1
                     continue
                 seen.add(identity)
                 unique = {}
-                for key, observation in observations(game, board, args.max_plies, not args.mainline_only):
+                annotation_date = latest_possible_date(headers.get("AnnotationDate", ""))
+                use_annotations = (not args.mainline_only and annotation_date is not None
+                                   and date <= annotation_date <= args.as_of)
+                for key, observation in observations(game, board, args.max_plies,
+                                                     use_annotations):
                     # Prefer a played move if the same edge also appears in commentary.
+                    if not use_annotations:
+                        observation = (*observation[:2], 0)
                     if key not in unique or observation[0] and not unique[key][0]:
                         unique[key] = observation
                 recent = math.exp(-(args.as_of - date).days / (365.2425 * 15.0))
@@ -164,17 +196,23 @@ def build(args):
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    emitted = 0
     with output.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write("# NeoBlue extended book. Bonuses are clean-room estimates in centipawns.\n")
         stream.write(f"# Latest allowed game date {args.as_of}; accepted games {counts['accepted']}.\n")
         for name, checksum in sorted(sources):
             stream.write(f"# source sha256={checksum} file={name!r}\n")
+        if args.attribution:
+            stream.write(f"# {args.attribution}\n")
         for (fen, move), row in sorted(stats.items()):
+            if row.played < args.min_observations:
+                continue
             bonus = row.bonus(totals[fen])
             direct = bonus >= 45 and row.played >= 50 and row.played >= played_totals[fen] * .65
             action = "auto" if direct else "search"
             stream.write(f"EXT || {fen} || {move} || {bonus} || {action}\n")
-    return counts, len(stats)
+            emitted += 1
+    return counts, emitted
 
 
 def main():
@@ -186,12 +224,16 @@ def main():
     parser.add_argument("--min-elo", type=int, default=2200,
                         help="minimum average rating; 0 also accepts unrated players")
     parser.add_argument("--max-plies", type=int, default=60, help="opening depth in half-moves")
-    parser.add_argument("--mainline-only", action="store_true", help="ignore commentary alternatives")
+    parser.add_argument("--mainline-only", action="store_true", help="ignore annotations and commentary alternatives")
+    parser.add_argument("--min-observations", type=int, default=0,
+                        help="minimum distinct played observations per exported edge")
+    parser.add_argument("--attribution", help="one-line source and license notice for the derived book")
     args = parser.parse_args()
     if args.as_of > LAST_PREMATCH_DAY:
         parser.error("--as-of must precede the first game of the 1997 rematch")
-    if args.min_elo < 0 or not 1 <= args.max_plies <= 120:
-        parser.error("expected nonnegative --min-elo and --max-plies between 1 and 120")
+    if (min(args.min_elo, args.min_observations) < 0 or not 1 <= args.max_plies <= 120
+        or args.attribution and len(args.attribution.splitlines()) != 1):
+        parser.error("expected nonnegative rating and observation limits, 1–120 plies, and one-line attribution")
     paths = []
     for name in args.pgn:
         matches = [name] if Path(name).is_file() else sorted(glob.glob(name))

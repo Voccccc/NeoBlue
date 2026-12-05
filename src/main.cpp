@@ -245,6 +245,10 @@ struct BookEntry {
 
 struct BookData {
     enum class Role { Repertoire, Extended, Override };
+    struct Decision {
+        std::string move;
+        const char* source = "";
+    };
     std::unordered_map<uint64_t, std::map<uint32_t, BookEntry>> positions;
     size_t directCount = 0, extendedCount = 0;
 
@@ -310,7 +314,7 @@ struct BookData {
         }
     }
 
-    std::string directMove(const Board& board) const {
+    Decision directMove(const Board& board) const {
         auto found = positions.find(board.hash());
         if (found == positions.end()) return {};
         std::pair<int, int> best{};
@@ -322,7 +326,8 @@ struct BookData {
                 move = key;
             }
         }
-        return move ? moveUci(unpack(move)) : std::string{};
+        if (!move) return {};
+        return {moveUci(unpack(move)), best.first ? "override" : "repertoire"};
     }
 
     int bonus(const Board& board, Move move) const {
@@ -1388,9 +1393,24 @@ struct Engine {
         }
         return &book;
     }
-    std::string bookMove(Board& b){const BookData* db=bookData();if(!db)return {};std::string m=db->directMove(b);return m.empty()?db->decisiveExtendedMove(b):m;}
+    BookData::Decision bookMove(Board& board) {
+        const auto* db = bookData();
+        if (!db) return {};
+        auto direct = db->directMove(board);
+        if (!direct.move.empty()) return direct;
+        return {db->decisiveExtendedMove(board), "extended_auto"};
+    }
     void setPosition(const std::string& line){stop();std::istringstream in(line);std::string tok;in>>tok;Board b;if(tok=="startpos"){b.setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");in>>tok;}else if(tok=="fen"){std::string fen,part;for(int i=0;i<6&&in>>part;++i){if(i)fen+=' ';fen+=part;}if(!b.setFen(fen))return;in>>tok;}if(tok=="moves"){std::string m;while(in>>m){Move mv;if(!parseMove(b,m,mv))break;b.make(mv);}}std::lock_guard<std::mutex>g(stateMutex);pos=b;}
-    void go(const std::string& line){stop();Board root;{std::lock_guard<std::mutex>g(stateMutex);root=pos;}bool analysis=line.find("searchmoves")!=std::string::npos||line.find("infinite")!=std::string::npos||line.find("ponder")!=std::string::npos;auto bm=analysis?std::string{}:bookMove(root);if(!bm.empty()){std::cout<<"info string opening book\nbestmove "<<bm<<std::endl;return;}
+    void go(const std::string& line){stop();Board root;{std::lock_guard<std::mutex>g(stateMutex);root=pos;}bool analysis=line.find("searchmoves")!=std::string::npos||line.find("infinite")!=std::string::npos||line.find("ponder")!=std::string::npos;
+        const auto decision = analysis ? BookData::Decision{} : bookMove(root);
+        if (!decision.move.empty()) {
+            std::cout << "info string opening book\n";
+            if (opt.diagnostics)
+                std::cout << "info string book_decision source=" << decision.source
+                          << " move=" << decision.move << '\n';
+            std::cout << "bestmove " << decision.move << std::endl;
+            return;
+        }
         auto sh=std::make_shared<Shared>();Shared* s=sh.get();{std::lock_guard<std::mutex>g(stateMutex);active=s;}
         std::istringstream in(line);std::vector<std::string> args;std::string tok;while(in>>tok)args.push_back(tok);
         int movetime=-1,wtime=-1,btime=-1,winc=0,binc=0,movestogo=0,depth=0,mate=0;uint64_t nodes=0;bool ponder=false,infinite=false;std::vector<std::string> searchmoves;
@@ -1472,11 +1492,19 @@ struct Engine {
                     searcher.path[0] = rootRepetition;
                     searcher.forcingPath[0] = false;
                     searcher.legalPath[0] = rootMoves;
-                    int value = -searcher.search(child, d - 1, -rootBeta + bonus, -rootAlpha + bonus,
-                                                 1, 8, move, 0, 0, 0, forcing) + bonus;
+                    // Keep mate distances and infinite search bounds in their own score ranges.
+                    const auto shift = [](int score, int offset) {
+                        if (std::abs(score) > MATE_BAND) return score;
+                        return std::clamp(score + offset, -MATE_BAND, MATE_BAND);
+                    };
+                    const int childAlpha = shift(-rootBeta, bonus);
+                    const int childBeta = shift(-rootAlpha, bonus);
+                    int value = -searcher.search(child, d - 1, childAlpha < childBeta ? childAlpha : -INF,
+                                                 childAlpha < childBeta ? childBeta : INF,
+                                                 1, 8, move, 0, 0, 0, forcing);
                     RootResult result;
                     if (!s->stop.load()) {
-                        result.score = value;
+                        result.score = shift(value, bonus);
                         result.pv.push_back(move);
                         result.pv.insert(result.pv.end(), searcher.pv[1].begin(), searcher.pv[1].end());
                     }

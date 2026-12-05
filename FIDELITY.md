@@ -4,7 +4,7 @@
 
 | Feature | Evidence classification | Implementation status |
 |---|---|---|
-| Curated, override and statistical opening layers | Verified | Reconstructed with an independent seed and importer. Statistical offsets apply once at the current root. Imported files include corpus checksums and reject games labeled Deep Blue, Deep Thought or NeoBlue. Original book and parameters unavailable. |
+| Curated, override and statistical opening layers | Verified behavior, reconstructed repertoire and corpus, speculative numeric constants | Selectable period profiles, operator overrides and an independent, dated GM corpus. Statistical offsets apply once at the current root. Import rejects computer names and exact held-out scores. Diagnostics identify direct decisions by layer. Original book contents, weights and thresholds remain unavailable. [Milestone 2](MILESTONE-2.md) |
 | Root-only evaluation generator and runtime material scaling | Verified | Reconstructed piece-placement image shared by the host and all probes. The root material adjustment and the separate leaf material phase are model choices. The diagnostic checksum covers the generated placement table. |
 | Null-window ASIC, limited depth, host score recovery | Verified | Reconstructed as software probes and serial bisection. Match chip state and cycle behavior are open. |
 | 32-ply hardware repetition, special generation and check modes | Verified | Reconstructed capture/promotion-only generation, selected check classes and legal-claim approximation. Optional opponent-hung extension is available for experiments. Its match enable bit and hung-piece detector remain uncertain. |

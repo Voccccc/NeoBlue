@@ -1,12 +1,16 @@
 # Historical reconstruction benchmarks
 
-The current frozen reference is [Milestone 1](MILESTONE-1.md). It adds exhaustive legal-move rankings at depths 2 and 3, an original-log PV comparison, separate book and search cohorts, and a repeated run over all 260 positions. The work below documents the earlier reconstruction builds.
+The frozen search reference is [Milestone 1](MILESTONE-1.md). It adds exhaustive legal-move rankings at depths 2 and 3, an original-log PV comparison, separate book and search cohorts, and a repeated run over all 260 positions.
 
 The tagged baseline recorded 97/260 rematch, 33/101 Junior, 106/287 Deep Blue I, and 38/89 prototype exact matches at completed depth 3, book off. The prototype had one incomplete position. The two Junior depth anchors completed iterations 5 and 4 respectively at five million software visits each. The published comparisons start at iteration 6.
 
 Run `python tests/accuracy_benchmark.py ./neoblue.exe --reference-games --stride 1 --depths 3 --score-depth 3 --book-through 0 --trace-nodes 5000000 --output report.json` for the full software replay. Use `--compare` with a prior report from identical limits. Use `ctest --test-dir <build> --output-on-failure` for legality, protocol and search unit checks.
 
 Report completed depths, candidate comparisons, independently sampled games and operation counts alongside exact moves. Keep clocks, historical chip positions and NeoBlue software visits distinct. [Benchmark guide](docs/accuracy.md)
+
+## Milestone 2 opening preparation
+
+The new opening code reproduced the frozen book-off move, score, PV and software node count in all 260 rematch positions at completed depth 3, with 97/260 exact agreements. The legacy curated default recorded 100/260. The two new books together recorded 110/260, including 12/16 immediate book decisions and 12/18 offset-assisted searches. The 1997 Game 2 replay matched six of eight moves IBM played automatically via NeoBlue search. It assigned neither published Game 2 bonus. The 1996 statistics-only replay matched 6/13 opening turns. [Milestone 2 methodology and Game 2 results](MILESTONE-2.md) · [Full rematch replay](data/milestone-2-match.json.gz)
 
 ## Builds and matched samples
 
