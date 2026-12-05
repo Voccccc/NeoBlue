@@ -67,6 +67,8 @@ python tools/build_extended_book.py -o data/user-extended.book "games/*.pgn"
 
 Point `Extended Book File` at the generated file. The importer accepts games dated through May 2, 1997, deduplicates copies and gives commentary variations less weight than played moves. Use `--min-elo 0` for a corpus with missing Elo tags and `--mainline-only` to skip variations. The bundled repertoire supplies direct moves. Extended-book coverage depends on the PGNs supplied.
 
+You can also select `data/period-statistical.book`, the optional 200-game pre-rematch statistical sample. Statistical offsets apply once to decision candidates at the root. See [research](RESEARCH.md), [fidelity](FIDELITY.md), [milestones](ROADMAP.md), and [benchmarks](BENCHMARKS.md) for provenance, current coverage, and results.
+
 ## Draws and endgames
 
 `Historical Draws` enables secondary scores for draws and a search for a legal move that can claim repetition. Supply the move history to enable that claim. The repetition hash accounts for an en passant square only when a legal capture exists.

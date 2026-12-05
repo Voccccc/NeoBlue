@@ -5,3 +5,35 @@ The tagged baseline recorded 97/260 rematch, 33/101 Junior, 106/287 Deep Blue I,
 Run `python tests/accuracy_benchmark.py ./neoblue.exe --reference-games --stride 1 --depths 3 --score-depth 3 --book-through 0 --trace-nodes 5000000 --output report.json` for the full software replay. Use `--compare` with a prior report from identical limits. Use `ctest --test-dir <build> --output-on-failure` for legality, protocol and search unit checks.
 
 Report completed depths, candidate comparisons, independently sampled games and operation counts alongside exact moves. Keep clocks, historical chip positions and NeoBlue software visits distinct. [Benchmark guide](docs/accuracy.md)
+
+## Builds and matched samples
+
+The independent milestone reports are in `cmake-reference/milestone-{1..8}.json`. Each samples every 16th recorded turn, with 4 MiB hash, deterministic mode, up to 500,000 visits, and depths 1–3. The rematch sample was 9/19 at depth 3 in all builds. The evaluation-image stage changed the Deep Blue I sample from 7/21 to 6/21. That shallow workload does not exercise the host credit or parallel dispatcher at depth.
+
+| Full book-off comparison at depth 3 | Baseline | Reconstruction |
+|---|---:|---:|
+| May 1997 rematch | 97/260 | 97/260 |
+| 1997 Deep Blue Jr. | 33/101 | 33/101 |
+| 1996 Deep Blue I | 106/287 | 105/287 |
+| 1995 prototype | 38/89 | 38/89 |
+
+One prototype position reached the visit cap before completing depth 3. The two Junior traces again reached iterations 5 and 4 at five million visits. The original IBM full-system logs offer a separate comparison. The importer and benchmark paired 87 on-clock, recognized coordinate PV leaders at completed iteration 3, with 34 agreements. Ponder context and book offsets can still differ between IBM and the deterministic book-off replay.
+
+The curated seed plus optional statistical book matched 29/72 opening turns at depth 3 compared with 22/72 with both off. The pair includes eight direct book agreements and does not measure the statistical book's incremental benefit over the seed.
+
+## Independent sensitivity
+
+Run `python tests/historical_sensitivity.py ./neoblue.exe --output sensitivity.json`. The legal synthetic positions contain no recorded match move targets. The runs observed a five-centipawn score change from the root image, 934 modeled extension visits when the optional opponent-hung rule was enabled, 12 dispatched root jobs with one bound raise in the three-thread case, and a change in credited re-search activity at iteration 8. The expected result is operation-level evidence. None of these fixtures measures historical accuracy by itself.
+
+## Clock fit from original IBM alarms
+
+The estimator uses the remaining clock and moves-to-control from the previous IBM move marker and the first parsed on-clock normal alarm on the next turn. Fit games 1–4, then evaluate games 5–6 without refitting. Median inferred reserves were rounded to 50 seconds in four move ranges ending at 13, 20, 40, and 60. The resulting reserves are 900, 1,050, 1,500 and 1,650 seconds. The cap at half the balance handles short clocks.
+
+| On-clock alarms | Samples | Legacy 10% mean absolute error | Fitted mean absolute error |
+|---|---:|---:|---:|
+| Games 1–4 used in the fit | 75 | 138.9 s | 42.2 s |
+| Held-out games 5–6 | 24 | 131.9 s | 39.9 s |
+
+These errors compare the full normal targets before crediting ponder time. They do not establish IBM's exact reserve algorithm, simulate the panic alarm, or measure playing strength. The raw and cleaned extractors each verified the 260 move markers. [Archive manifest and calibration inputs](data/ibm-1997-archive.json)
+
+Windows CTest passed all nine checks. The Linux build was not exercised.

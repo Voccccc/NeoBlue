@@ -12,3 +12,16 @@ Keep each behavioral change independently switchable or committable. Compare lik
 | 6. SP scheduling | Reconstruct centralized master/worker ownership, split policies, per-node chip queues and abort/resplit. Make timing assumptions explicit and compare quiet and forcing search workloads. |
 | 7. Match state and time | Distinguish UCI session behavior from historical clock and match policy. Check predicted reply, ponder hit/miss and both time targets. Match-time operator decisions require records. |
 | 8. Calibration | Choose parameter ranges from evidence and synthetic fixtures. Freeze them before held-out testing. Report match, Junior, earlier hardware, tactical and timing measurements separately. |
+
+## Current coverage
+
+The baseline and audit are versioned. Use `git --git-dir=.neoblue-history --work-tree=. log --oneline` from the workspace. The separate metadata directory was used because the managed workspace reserves `.git` as read-only.
+
+1. **Operational reconstruction.** Primary-source audit, baseline, working telemetry, and both IBM log variants for all six games. The importer validates the played clock markers and preserves recognized events. Completing the interpretation of unidentified trace fields remains open.
+2. **Operational reconstruction.** Built an optional extended book from 200 independent tournament games. The curated seed and override are independently configurable. Expanding comparable period coverage and sourcing original preparation remain open.
+3. **Partial.** One immutable placement image is generated and shared at the root. Reconstruct the other table families and add evidence for their parameters before expanding the image.
+4. **Partial.** Dedicated capture mode and an optional published quiescence control. Fast/slow cutoff stages, remaining generation masks and ROM behavior are open.
+5. **Partial.** Published dual-credit cash-in and additional telemetry. Full graded search, no-progress pruning and trace-matched envelope handling remain open.
+6. **Partial.** Central root dispatch publishes confirmed bounds to workers. Interior split points, queued chip lanes, simulated interconnect, and virtual completion times remain open.
+7. **Partial.** Tested ponder hit and stop, credited a successful ponder against the normal search target, and counted an unresolved incumbent in the clock policy. Persistent 1997 match state and operator controls remain open.
+8. **Partial.** Ran independent option sensitivity and separate game cohorts. Calibrated the normal clock reserve using games 1–4 and validated it on games 5–6. Historical iteration overlap, period-engine comparisons and evaluation/search parameter calibration remain open.
