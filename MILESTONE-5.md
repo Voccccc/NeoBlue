@@ -1,0 +1,55 @@
+# Milestone 5 · Deep Blue host search
+
+## Audit
+
+The frozen Milestone 4 build already had iterative deepening, a transposition table, root and interior scout windows, virtual ASIC dispatch, and Figure 1's quarter-ply cash-in arithmetic. The host credited checks and captures directly, used a single hash-move exclusion test for singularity, and disallowed re-crediting when the child entered the chip range. Credit carried between searches in a small direct-mapped table. The legacy resplit path could also extend a check or recapture immediately. The reconstructed profile has its own host recursion and retained the preceding profile for comparison.
+
+IBM's papers describe depth-limited negamax, iterative deepening, transpositions, and move reordering in software. The virtual ASIC handles the lower tree and quiescence. Software search uses dual credit, a limited set of offset, threat and influence tests, and a search envelope preserved across iterations. The original host source and the exact move-order coefficients, aspiration widths, offset margins and extension awards remain unrecovered. [Search Control Methods in Deep Blue](https://cdn.aaai.org/Symposia/Spring/1999/SS-99-07/SS99-07-004.pdf#page=2) · [Deep Blue, §§4–6 and Figure 1](https://www.sjeng.org/ftp/deepblue.pdf#page=9)
+
+## Search and credit
+
+| Mechanism | Reconstructed behavior |
+|---|---|
+| Iterative deepening and root windows | Search starts at iteration 3 when the requested depth permits, matching observed match-log starts. The prior iteration's leader goes first. Its score seeds a ±15-point aspiration window for ordinary scores. A failed edge reopens the relevant part of the window. Confirmed challengers are researched after a one-unit scout. A resolved incumbent score inside the lower half of aspiration is counted separately. IBM describes root fail-high and fail-low handling and a 15-point panic margin. The aspiration width and near-low classification are model choices. |
+| Interior order and windows | The board-position hint goes first, captures follow victim/attacker value, and promotions precede other quiet moves. Interior scouts use a one-unit host window and promising results are confirmed at full bounds. The table retains depth-qualified exact, lower and upper bounds and stores mate distance relative to a node. IBM verifies the categories of search mechanism. The precise ordering priorities and replacement policy are reconstructed. |
+| Credit creation | Only a move that beats both current expectation and incumbent can generate new credit. A sole legal response gets eight quarters. A reduced-depth offset probe first qualifies the candidate, then counts other competitive replies up to four. Singular, binary and trinary margins yield progressively less credit. Threats, influence, check evasions and advanced passed-pawn moves contribute on qualifying moves. The model uses a 32-point offset, a one- or two-ply reduced chip test, and a depth-weighted quarter-ply schedule. The credit classes are documented. The values, scaling and exact detectors are reconstructed. |
+| Accumulation, propagation and cash-in | The mover earns its quarters, and the two accounts swap on entry to the child. The new node consumes `ceil((hisCredit − 8) / 4)` full plies for values greater than eight quarters. Credit equal to eight waits for the next award. Each bought ply deducts four quarters from both accounts, bounded by zero. A credited re-search supplies the final bound for the candidate. Credit can cross the nominal boundary and move a branch back into software. The reported maximum software stretch motivates a cap at four times nominal software depth. Unused credit remains pending at the cap. |
+| Envelope and transpositions | Each worker retains the greatest award for a move in an equivalent position and history. Reuses earn at least the previously observed award. Software bound entries carry the credit context, reversible history, the active depth cap and the envelope generation. New awards invalidate earlier software bounds whose siblings may have received less search. Move-order hints remain available. At the ASIC boundary, only matching fixed-depth commands with equivalent legal history share bounds. This is a conservative reconstruction of IBM's history-sensitive envelope, with local worker state. |
+| Pass probes and influence | A scratch pass switches the side and clears en passant. Only positions with recent forcing ancestors and a qualifying candidate get threat tests. The pass result can raise credit for a general or mate threat. It has no regular cutoff or reduction authority. The historical evaluation-relative cutoffs and tested depths are unrecovered. The influence test requires a legal response absent on that side's earlier turn while the same piece occupied the same starting square. |
+| No progress | An optional, enabled-by-default classifier compares recent reversible ancestors. A narrow-window, non-check position may return fail-low if its board and rights can be recreated through one different legal move at an earlier ancestor. The model checks odd distances three through seven half-moves, respects an irreversible move boundary, and excludes positions near the fifty-move limit. IBM describes the fail-low condition. Its precise scope and thresholds remain unrecovered. |
+| Host and ASIC boundary | The nominal host depth is iteration minus four, with a four-ply chip tail. The host first resolves applicable window edges with virtual ASIC commands and uses bisection for exact values inside the remaining interval. A capped or aborted command supplies no bound and the host resplits. Auxiliary offset and pass visits participate in the shared visit budget and stay out of the main combined-depth measurement. |
+
+The audit found no late-move reductions, late-move pruning, futility, razoring, ProbCut, or null-move cutoff in the selectable path. The reconstructed host uses a scratch pass solely to measure a threat. Its full-depth move set is retained except for the documented no-progress condition. Domain-dependent forcing plays through the credit schedule. The hardware keeps its separately configurable local extensions. [Deep Blue, §§4.1, 4.3 and 6.2](https://www.sjeng.org/ftp/deepblue.pdf#page=11)
+
+## Configuration and diagnostics
+
+Set `Reconstructed Host=true` to use this host. The option routes chip work through the virtual ASIC automatically. `Chip Evaluation` still selects the static evaluator for host-only operations. `Host No Progress=false` disables the reconstructed no-progress condition. Fixed-budget single-thread validation uses `Mode=Deterministic` with books disabled. The legacy profile remains the default.
+
+With diagnostics enabled, `host_trace` gives cumulative TT hits, usable bounds, award and cash counts, trigger types, threat and offset tests, software cutoffs, resplits, root window events and the common length of the current and previous completed PVs. `host_hist` gives per-iteration software visits and ASIC handoffs by absolute ply. The maximum host field includes the deepest main-tree chip handoff. Main combined depth excludes auxiliary probes. The ordinary trace still records total visits, including auxiliary work. Telemetry samples describe completed iterations.
+
+## Reference checks
+
+The test suite exercises the Fig. 1 quarter-ply examples, equality at two plies, swapping and debiting both accounts, an extension cap, grade ordering, envelope monotonicity, history-sensitive keys, legal alternate-move detection and actual chip dispatch after cashed credit. Pass and score commands preserve the real board and move history.
+
+The benchmark compares both published Deep Blue Jr. positions with full move histories and pairs completed iterative leaders to the original match logs. The Junior measurements and match PVs are different experiments. Match log scores, timing and uncertain slash-delimited depth fields remain separate. [Junior Tables 2–3](https://www.sjeng.org/ftp/deepblue.pdf#page=13) · [IBM logs and provenance](data/ibm-1997-archive.json)
+
+The previous Game 2 Junior fixture transcribed iteration 7 as maximum host depth 5 and combined range 11–21. Both primary papers give 6 and 12–22. The separate reference file now uses the source values. Frozen reports retain their original data.
+
+At a budget of five million software visits per position, the reconstructed host completed three Junior-overlapping iterations. The frozen Milestone 4 host completed two. In the table, the combined value for the reconstructed profile excludes auxiliary passes and offsets. The Milestone 4 trace reports only its overall combined maximum.
+
+| Position and iteration | IBM Junior host / combined estimate | Milestone 4 host / combined | Reconstructed host / main combined |
+|---|---:|---:|---:|
+| Game 2 move 37, iteration 6 | 5 / 11–21 | 4 / 25 | 3 / 25 |
+| Game 2 move 37, iteration 7 | 6 / 12–22 | 5 / 27 | 4 / 28 |
+| Game 5 move 11, iteration 6 | 5 / 11–21 | Iteration 5 reached | 5 / 38 |
+
+The two reconstructed runs recorded 345 offset tests, 12 threat tests and 26 awarded quarters through their final completed iterations. No credit cash-in occurred in those completed traces. The component fixture independently verifies actual chip dispatch after an award is cashed. The software maxima and the deeper combined tails show a different distribution of selective work from the Junior estimates. [Reference results with counts and PVs](data/milestone-5-host-reference.json.gz)
+
+The 260-position depth-3 replay paired 86 played-position leaders from IBM's on-clock logs. The reconstructed host agreed on 34 leaders and 52 of 174 comparable PV plies before divergence. The Milestone 4 replay on the same 86 pairs agreed on 33 leaders and 51 of 174 plies. Exact recorded-move agreement was 89/260 for the reconstructed profile, 91/260 for Milestone 4 with the same chip evaluator, and 97/260 for the default. The default reproduced every frozen depth-3 move, score, PV and node count. [Reconstructed replay](data/milestone-5-host-replay.json.gz) · [Milestone 4 replay](data/milestone-4-chip-replay.json.gz)
+
+All 14 Windows CTest checks passed. The experimental replay passed three of four additional behavior checks. The remaining case chose the correct rook underpromotion and reported +514 cp where the legacy checker expects the host's three-piece mate score. A separate readiness stress check completed 16 reconstructed-host ponder searches after UCI replies and diagnostics were serialized.
+
+```sh
+python tests/host_search_benchmark.py ./cmake-reference/neoblue.exe --baseline ./cmake-reference/milestone-4-frozen.exe --output data/milestone-5-host-reference.json.gz
+python tests/accuracy_benchmark.py ./cmake-reference/neoblue.exe --stride 1 --depths 3 --score-depth 0 --book-through 0 --nodes 500000 --trace-nodes 20000 --hash 4 --jobs 3 --ibm-telemetry data/ibm-1997-history.json.gz --option "Reconstructed Host=true" --option "Chip Evaluation=true" --output data/milestone-5-host-replay.json.gz
+```

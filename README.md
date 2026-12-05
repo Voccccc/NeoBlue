@@ -104,6 +104,12 @@ quit
 
 In the UCI engine, select `Experimental ASIC=true` to use the standalone core for chip jobs. `Chip Evaluation` controls the host evaluator separately. `Chip Fast Window` and `ASIC Attack Plies` enable the reconstructed filters. [Protocol, hardware evidence, and validation](MILESTONE-4.md)
 
+## Reconstructed host search
+
+Set `Reconstructed Host=true` to enable the separate host search and route its lower tree through the virtual ASIC. The host uses quarter-ply credits, reduced-depth competitiveness tests, and a threat probe limited to extension decisions. `Host No Progress` controls the reconstructed reversible alternate-move test.
+
+With `Diagnostics=true`, `host_trace` reports extension, transposition, cutoff and PV activity. `host_hist` reports software visits and ASIC handoffs by depth. [Sources, controls, and published-position comparisons](MILESTONE-5.md)
+
 ## Draws and endgames
 
 `Historical Draws` enables secondary scores for draws and a search for a legal move that can claim repetition. Supply the move history to enable that claim. The repetition hash accounts for an en passant square only when a legal capture exists.

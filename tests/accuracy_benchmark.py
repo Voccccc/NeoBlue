@@ -110,6 +110,8 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
     """Read only completed scored iterations. Keep display times out of the report."""
     rows = {}
     traces = {}
+    host_traces = {}
+    host_histograms = {}
     book = False
     book_source = None
     image = None
@@ -134,6 +136,18 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
                 fields = dict(field.split("=", 1) for field in message.split()[1:])
                 iteration = int(fields.pop("depth"))
                 traces[iteration] = {key: int(value) for key, value in fields.items() if key != "hash"}
+            elif message.startswith("host_trace "):
+                fields = dict(field.split("=", 1) for field in message.split()[1:])
+                iteration = int(fields.pop("depth"))
+                host_traces[iteration] = {key: int(value) for key, value in fields.items()}
+            elif message.startswith("host_hist "):
+                fields = dict(field.split("=", 1) for field in message.split()[1:])
+                iteration = int(fields.pop("depth"))
+                host_histograms[iteration] = {
+                    name: {} if values == "-" else {int(ply): int(count) for ply, count in
+                        (item.split(":", 1) for item in values.split(","))}
+                    for name, values in fields.items()
+                }
             if "depth" not in info or not info.get("pv") or "score" not in info:
                 continue
             variation = info["pv"]
@@ -153,6 +167,10 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
     for iteration, row in rows.items():
         if iteration in traces:
             row["trace"] = traces[iteration]
+        if iteration in host_traces:
+            row["host_trace"] = host_traces[iteration]
+        if iteration in host_histograms:
+            row["host_histogram"] = host_histograms[iteration]
     return {"bestmove": best.uci(), "book": book, "book_source": book_source, "iterations": rows,
             "evaluation_image": image, "book_offsets": offsets}
 

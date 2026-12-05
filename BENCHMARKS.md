@@ -20,6 +20,10 @@ On 227 paired IBM static evaluations, the mean absolute difference under the Whi
 
 The standalone chip completed 29 of 36 commands on the two published Junior positions at its 50,000-visit cap. Seven commands stopped at the cap and returned no bound. Book-off integrated replay at depth 3 reached 91/260 with the experimental ASIC and Milestone 3 evaluation, versus 90/260 with that evaluation and the preceding chip loop. The default recorded 97/260. The benchmark retains the underpromotion scoring discrepancy and the attacking-mask bound disagreement. [Milestone 4 validation](MILESTONE-4.md)
 
+## Milestone 5 host search
+
+At five million visits per published position, the reconstructed host reached iteration 7 on Game 2 move 37 and iteration 6 on Game 5 move 11. Its measured software maxima were 4 and 5 plies, respectively, against IBM's reported 6 and 5. Its main combined depths of 28 and 38 exceeded the printed Junior ranges of 12–22 and 11–21. In the depth-3 rematch replay it matched 89/260 recorded moves and 34/86 original on-clock leaders. [Structural comparison and paired logs](MILESTONE-5.md)
+
 ## Builds and matched samples
 
 The independent milestone reports are in `cmake-reference/milestone-{1..8}.json`. Each samples every 16th recorded turn, with 4 MiB hash, deterministic mode, up to 500,000 visits, and depths 1–3. The rematch sample was 9/19 at depth 3 in all builds. The evaluation-image stage changed the Deep Blue I sample from 7/21 to 6/21. That shallow workload does not exercise the host credit or parallel dispatcher at depth.
