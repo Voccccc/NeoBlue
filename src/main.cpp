@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -634,11 +635,17 @@ struct Shared {
     bool matchClock=false, pondering=false;
     int normalBudgetMs=-1, hardBudgetMs=-1;
     std::mutex deadlineMutex;
+    std::condition_variable ponderChanged;
     uint64_t nodeLimit=0,rateLimit=0;Clock::time_point started=Clock::now();
 
     void startClock(Clock::time_point now) {
         normalDeadline = now + std::chrono::milliseconds(normalBudgetMs);
         hardDeadline = now + std::chrono::milliseconds(hardBudgetMs);
+    }
+
+    void waitForPonderRelease() {
+        std::unique_lock<std::mutex> lock(deadlineMutex);
+        ponderChanged.wait(lock, [&] { return !pondering; });
     }
 
     bool checkClock(bool iterationComplete = false) {
@@ -1330,7 +1337,18 @@ struct Engine {
     Options opt; Board pos; BookData book;bool bookLoaded=false;std::thread worker; Shared* active=nullptr; std::mutex stateMutex;
     Engine(){pos.setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");}
     ~Engine(){stop();}
-    void stop(){Shared* s;{std::lock_guard<std::mutex>g(stateMutex);s=active;if(s)s->stop.store(true);}if(worker.joinable())worker.join();{std::lock_guard<std::mutex>g(stateMutex);if(active==s)active=nullptr;}}
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            if (active) {
+                std::lock_guard<std::mutex> clockLock(active->deadlineMutex);
+                active->stop.store(true);
+                active->pondering = false;
+                active->ponderChanged.notify_all();
+            }
+        }
+        if (worker.joinable()) worker.join();
+    }
     void invalidateBook(){bookLoaded=false;}
     void ponderHit() {
         std::lock_guard<std::mutex> lock(stateMutex);
@@ -1339,6 +1357,7 @@ struct Engine {
         if (!active->pondering) return;
         active->pondering = false;
         if (active->normalBudgetMs >= 0) active->startClock(Clock::now());
+        active->ponderChanged.notify_all();
     }
     const BookData* bookData() {
         if (!opt.ownBook) return nullptr;
@@ -1361,6 +1380,7 @@ struct Engine {
         for(size_t i=0;i<args.size();++i){const auto& x=args[i];if(x=="movetime"&&i+1<args.size())movetime=std::stoi(args[++i]);else if(x=="wtime"&&i+1<args.size())wtime=std::stoi(args[++i]);else if(x=="btime"&&i+1<args.size())btime=std::stoi(args[++i]);else if(x=="winc"&&i+1<args.size())winc=std::stoi(args[++i]);else if(x=="binc"&&i+1<args.size())binc=std::stoi(args[++i]);else if(x=="movestogo"&&i+1<args.size())movestogo=std::stoi(args[++i]);else if(x=="depth"&&i+1<args.size())depth=std::stoi(args[++i]);else if(x=="mate"&&i+1<args.size())mate=std::stoi(args[++i]);else if(x=="nodes"&&i+1<args.size())nodes=std::stoull(args[++i]);else if(x=="infinite")infinite=true;else if(x=="ponder")ponder=true;else if(x=="searchmoves"){for(++i;i<args.size()&&!isGoWord(args[i]);++i)searchmoves.push_back(args[i]);if(i<args.size())--i;}}
         const int remain = root.side == 1 ? wtime : btime;
         const int increment = root.side == 1 ? winc : binc;
+        s->pondering = ponder;
         s->nodeLimit = nodes;
         if (opt.mode == "Deterministic") {
             s->nodeLimit = nodes ? nodes : opt.detNodes;
@@ -1379,7 +1399,6 @@ struct Engine {
                     ? std::clamp(remain / 3 - opt.moveOverhead, s->normalBudgetMs, available)
                     : s->normalBudgetMs;
             }
-            s->pondering = ponder;
             if (!ponder) s->startClock(Clock::now());
         }
         if (opt.throughput && opt.mode != "Deterministic") s->rateLimit = opt.throughput;
@@ -1400,7 +1419,7 @@ struct Engine {
                 std::cout << "info string eval_image phase=" << chipImage->rootPhase
                           << " checksum=" << chipImage->checksum << std::endl;
             Move best{};std::vector<Move> bestPv;auto start=Clock::now();
-            std::vector<Move> rootMoves;b.legal(rootMoves);if(!searchmoves.empty())rootMoves.erase(std::remove_if(rootMoves.begin(),rootMoves.end(),[&](Move m){return std::find(searchmoves.begin(),searchmoves.end(),moveUci(m))==searchmoves.end();}),rootMoves.end());if(rootMoves.empty()){std::cout<<"bestmove 0000\n";std::lock_guard<std::mutex>g(stateMutex);if(active==s)active=nullptr;return;}
+            std::vector<Move> rootMoves;b.legal(rootMoves);if(!searchmoves.empty())rootMoves.erase(std::remove_if(rootMoves.begin(),rootMoves.end(),[&](Move m){return std::find(searchmoves.begin(),searchmoves.end(),moveUci(m))==searchmoves.end();}),rootMoves.end());if(rootMoves.empty()){s->waitForPonderRelease();std::cout<<"bestmove 0000"<<std::endl;std::lock_guard<std::mutex>g(stateMutex);if(active==s)active=nullptr;return;}
             const uint64_t rootKey = root.hash();
             const uint64_t rootRepetition = b.repetitionHash();
             if (opt.diagnostics && searchBook) {
@@ -1454,7 +1473,9 @@ struct Engine {
                 };
 
                 const int floor = s->matchClock && best ? previousScore - PANIC_SCORE_DROP : -INF;
+                if (floor > -INF) s->rootResearches.fetch_add(1);
                 RootResult leader = evaluateRoot(se, rootMoves[0], floor, INF);
+                if (floor > -INF) s->rootResearches.fetch_sub(1);
                 if (leader.pv.empty()) break;
                 if (floor > -INF && leader.score <= floor) {
                     s->rootDropped.store(true);
@@ -1524,7 +1545,10 @@ struct Engine {
                 if (s->stop.load()) {
                     // A confirmed candidate from the active iteration can be
                     // played when the match clock expires.
-                    if (s->matchClock && s->timedOut.load()) best = leader.pv[0];
+                    if (s->matchClock && s->timedOut.load()) {
+                        best = leader.pv[0];
+                        bestPv = std::move(leader.pv);
+                    }
                     break;
                 }
                 best = leader.pv[0];
@@ -1565,11 +1589,16 @@ struct Engine {
                 if (s->checkClock(true) || (std::abs(score) > MATE_BAND && MATE-std::abs(score) <= d))
                     break;
             }
+            s->waitForPonderRelease();
             if (opt.diagnostics && s->normalBudgetMs >= 0)
                 std::cout << "info string clock normal_ms=" << s->normalBudgetMs
                           << " hard_ms=" << s->hardBudgetMs << " panic=" << s->panicUsed.load()
                           << " timeout=" << s->timedOut.load() << std::endl;
-            if(!best&& !rootMoves.empty())best=rootMoves.front();std::cout<<"bestmove "<<moveUci(best)<<std::endl;
+            if (!best) best = rootMoves.front();
+            std::cout << "bestmove " << moveUci(best);
+            if (bestPv.size() > 1 && bestPv.front() == best)
+                std::cout << " ponder " << moveUci(bestPv[1]);
+            std::cout << std::endl;
             {std::lock_guard<std::mutex>g(stateMutex);if(active==s)active=nullptr;}
         });
     }

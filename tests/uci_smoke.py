@@ -45,7 +45,7 @@ try:
     proc.stdin.write("position startpos\ngo searchmoves g1f3 depth 2\n")
     proc.stdin.flush()
     restricted = until("bestmove")[-1]
-    assert restricted == "bestmove g1f3", restricted
+    assert restricted.split()[:2] == ["bestmove", "g1f3"], restricted
     proc.stdin.write("setoption name OwnBook value true\n")
     proc.stdin.write("setoption name BookFile value data/period-repertoire.book\n")
     proc.stdin.write("position startpos\ngo depth 1\n")
@@ -124,6 +124,15 @@ try:
     proc.stdin.flush()
     ponder_lines = until("bestmove")
     assert any(line.startswith("info string clock normal_ms=70 hard_ms=70") for line in ponder_lines), ponder_lines
+    proc.stdin.write("position startpos\ngo ponder depth 1\n")
+    proc.stdin.flush()
+    until("info depth 1")
+    proc.stdin.write("isready\n")
+    proc.stdin.flush()
+    assert not any(line.startswith("bestmove") for line in until("readyok"))
+    proc.stdin.write("stop\n")
+    proc.stdin.flush()
+    until("bestmove")
     proc.stdin.write("quit\n")
     proc.stdin.flush()
     proc.wait(timeout=10)
