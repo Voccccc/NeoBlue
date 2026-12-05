@@ -107,6 +107,8 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
     rows = {}
     traces = {}
     book = False
+    image = None
+    offsets = {}
     root_moves = [root_move] if root_move else None
     with engine.analysis(board, chess.engine.Limit(depth=depth, nodes=nodes),
                          game=game, root_moves=root_moves) as analysis:
@@ -114,6 +116,12 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
             message = info.get("string", "")
             if message == "opening book":
                 book = True
+            elif message.startswith("eval_image "):
+                image = {key: int(value) for key, value in
+                         (part.split("=", 1) for part in message.split()[1:])}
+            elif message.startswith("book_offset "):
+                fields = dict(part.split("=", 1) for part in message.split()[1:])
+                offsets[fields["move"]] = int(fields["cp"])
             elif message.startswith("trace "):
                 fields = dict(field.split("=", 1) for field in message.split()[1:])
                 iteration = int(fields.pop("depth"))
@@ -137,7 +145,8 @@ def analyse(engine, board, *, depth, nodes, game, root_move=None):
     for iteration, row in rows.items():
         if iteration in traces:
             row["trace"] = traces[iteration]
-    return {"bestmove": best.uci(), "book": book, "iterations": rows}
+    return {"bestmove": best.uci(), "book": book, "iterations": rows,
+            "evaluation_image": image, "book_offsets": offsets}
 
 
 def candidate_comparison(best, recorded):
@@ -210,6 +219,7 @@ def book_case(engine, position, args, baseline_rows):
     known_offset = {18: 17, 19: 9}.get(position.board.fullmove_number) if position.game == 2 else None
     return {**record, "historical_book_evidence": book_evidence(position),
             "historical_offset_cp": known_offset,
+            "neoblue_recorded_offset_cp": enabled["book_offsets"].get(record["recorded"]),
             "book_off": baseline_move, "book_on": enabled_move, "immediate_book": enabled["book"]}
 
 
