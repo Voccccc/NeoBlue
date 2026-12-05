@@ -625,6 +625,7 @@ struct Shared {
     std::atomic<uint64_t> threatProbes{0}, envelopeHits{0};
     std::atomic<uint64_t> creditExtensionPlies{0}, creditResearches{0};
     std::atomic<uint64_t> workerTtImports{0};
+    std::atomic<uint64_t> dispatchJobs{0}, dispatchBoundRaises{0};
     std::atomic<uint64_t> nearDraws{0}, endgameHits{0};
     std::atomic<int> maxPly{0}, maxHostPly{0}, iterationMaxPly{0};
     std::atomic<int> rootResearches{0};
@@ -1464,10 +1465,14 @@ struct Engine {
                 // The master handles warm-up iterations. Later iterations
                 // dispatch independent root jobs after the first PV move.
                 const bool useWorkers = threadCount > 1 && (opt.mode != "1997" || d > 5);
-                auto alternative = [&](Searcher& searcher, Move move, int alpha) {
+                auto alternative = [&](Searcher& searcher, Move move, int alpha,
+                                       const std::atomic<int>* liveAlpha = nullptr) {
                     auto result = evaluateRoot(searcher, move, alpha, alpha + 1);
-                    if (!result.pv.empty() && result.score > alpha)
-                        return research(searcher, move, alpha, INF);
+                    if (!result.pv.empty() && result.score > alpha) {
+                        const int floor = liveAlpha ? liveAlpha->load(std::memory_order_relaxed) : alpha;
+                        result = research(searcher, move, floor, INF);
+                        if (result.score > floor) return result;
+                    }
                     return RootResult{};
                 };
                 if (!useWorkers) {
@@ -1479,11 +1484,27 @@ struct Engine {
                     std::vector<RootResult> results(rootMoves.size());
                     std::atomic<size_t> next{1};
                     const int alpha = leader.score;
+                    std::atomic<int> liveAlpha{alpha};
+                    const bool publishBounds = opt.mode == "1997";
                     auto run = [&](Searcher& searcher) {
                         while (!searcher.shouldStop()) {
                             size_t i = next.fetch_add(1);
                             if (i >= rootMoves.size()) break;
-                            results[i] = alternative(searcher, rootMoves[i], alpha);
+                            s->dispatchJobs.fetch_add(1, std::memory_order_relaxed);
+                            const int floor = publishBounds ? liveAlpha.load(std::memory_order_relaxed) : alpha;
+                            auto result = alternative(searcher, rootMoves[i], floor,
+                                                      publishBounds ? &liveAlpha : nullptr);
+                            if (publishBounds && !result.pv.empty()) {
+                                int observed = liveAlpha.load(std::memory_order_relaxed);
+                                while (result.score > observed) {
+                                    if (liveAlpha.compare_exchange_weak(observed, result.score,
+                                                                        std::memory_order_relaxed)) {
+                                        s->dispatchBoundRaises.fetch_add(1, std::memory_order_relaxed);
+                                        break;
+                                    }
+                                }
+                            }
+                            results[i] = std::move(result);
                         }
                     };
                     std::vector<std::thread> tasks;
@@ -1537,6 +1558,8 @@ struct Engine {
                               << " credit_extension_plies=" << s->creditExtensionPlies.load()
                               << " credit_researches=" << s->creditResearches.load()
                               << " worker_tt_imports=" << s->workerTtImports.load()
+                              << " dispatch_jobs=" << s->dispatchJobs.load()
+                              << " dispatch_bound_raises=" << s->dispatchBoundRaises.load()
                               << " near_draws=" << s->nearDraws.load() << " endgame_hits=" << s->endgameHits.load()
                               << " hash=" << std::hex << rootKey << std::dec << std::endl;
                 if (s->checkClock(true) || (std::abs(score) > MATE_BAND && MATE-std::abs(score) <= d))
