@@ -608,6 +608,14 @@ static int matchMovesRemaining(int fullMove) {
     return 30; // Planning horizon for the final sudden-death period.
 }
 
+// Deep Blue Figure 1 uses a two-ply threshold and quarter-ply credits.
+static int cashExtensionCredit(int& mine, int& theirs) {
+    const int plies = (std::max(0, theirs - 8) + 3) / 4;
+    theirs -= plies * 4;
+    mine = std::max(0, mine - plies * 4);
+    return plies;
+}
+
 struct Shared {
     std::atomic<bool> stop{false};
     std::atomic<uint64_t> nodes{0}, hostNodes{0}, chipNodes{0}, chipQnodes{0}, chipProbes{0}, cutoffs{0};
@@ -615,6 +623,7 @@ struct Shared {
     std::atomic<uint64_t> chipAborts{0}, chipOffsetProbes{0}, chipRootExtensions{0}, chipPawnExtensions{0};
     std::atomic<uint64_t> chipCaptureMode{0}, chipHungExtensions{0};
     std::atomic<uint64_t> threatProbes{0}, envelopeHits{0};
+    std::atomic<uint64_t> creditExtensionPlies{0}, creditResearches{0};
     std::atomic<uint64_t> workerTtImports{0};
     std::atomic<uint64_t> nearDraws{0}, endgameHits{0};
     std::atomic<int> maxPly{0}, maxHostPly{0}, iterationMaxPly{0};
@@ -1119,8 +1128,12 @@ public:
         }
 
         // Delayed extension credits are in quarter plies.
-        if (hisCredit >= 8) {
-            int add = std::min(2, (hisCredit - 8 + 3) / 4);
+        if (opt.historicalExtensions) {
+            const int add = cashExtensionCredit(myCredit, hisCredit);
+            if (add) shared->creditExtensionPlies.fetch_add(add, std::memory_order_relaxed);
+            depth += add;
+        } else if (hisCredit >= 8) {
+            const int add = std::min(2, (hisCredit - 8 + 3) / 4);
             depth += add;
             hisCredit -= add * 4;
             myCredit = std::max(0, myCredit - add * 4);
@@ -1226,7 +1239,10 @@ public:
             if (pack(move) == excluded) continue;
             if (shouldStop()) return 0;
             int victim = capturedPiece(b, move);
-            int extension = recaptureExtension(move, previous, victim, check, extBudget);
+            // Resplitting a chip job still models the chip's local rule.
+            // Normal host extensions are decided by the delayed credit path.
+            int extension = chipSplit || !opt.historicalExtensions
+                ? recaptureExtension(move, previous, victim, check, extBudget) : 0;
             if (extBudget > 0 && std::find(chipExtensions.begin(), chipExtensions.end(), move) != chipExtensions.end())
                 extension = 1;
             int childDepth = depth - 1 + extension;
@@ -1261,6 +1277,7 @@ public:
                 }
                 credit = std::min(8, (credit * std::min(depth, 8) + 4) / 8);
                 if (credit > known) {
+                    shared->creditResearches.fetch_add(1, std::memory_order_relaxed);
                     auto originalLine = pv[ply + 1];
                     if (opt.historicalExtensions) saved = {creditKey, credit};
                     int credited = searchChild(beta, credit);
@@ -1517,6 +1534,8 @@ struct Engine {
                               << " chip_capture_mode=" << s->chipCaptureMode.load()
                               << " chip_hung_extensions=" << s->chipHungExtensions.load()
                               << " threat_probes=" << s->threatProbes.load() << " envelope_hits=" << s->envelopeHits.load()
+                              << " credit_extension_plies=" << s->creditExtensionPlies.load()
+                              << " credit_researches=" << s->creditResearches.load()
                               << " worker_tt_imports=" << s->workerTtImports.load()
                               << " near_draws=" << s->nearDraws.load() << " endgame_hits=" << s->endgameHits.load()
                               << " hash=" << std::hex << rootKey << std::dec << std::endl;
@@ -1729,6 +1748,11 @@ static bool rookFileSuite() {
 static bool searchControlSuite() {
     using namespace std::chrono_literals;
     const Clock::time_point start{};
+    int mine = 5, theirs = 13;
+    if (cashExtensionCredit(mine, theirs) != 2 || mine != 0 || theirs != 5) return false;
+    mine = 14;
+    theirs = 17;
+    if (cashExtensionCredit(mine, theirs) != 3 || mine != 2 || theirs != 5) return false;
     if (matchMovesRemaining(1) != 40 || matchMovesRemaining(40) != 1 || matchMovesRemaining(41) != 20
         || matchMovesRemaining(60) != 1 || matchMovesRemaining(61) != 30
         || matchClockDecision(start + 9ms, start + 10ms, start + 30ms, false, false) != ClockDecision::Continue

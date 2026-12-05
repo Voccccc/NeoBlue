@@ -8,7 +8,7 @@
 | Root-only evaluation generator and runtime material scaling | Verified | Reconstructed piece-placement image shared by the host and all probes. The root material adjustment and the separate leaf material phase are model choices. The diagnostic checksum covers the generated placement table. |
 | Null-window ASIC, limited depth, host score recovery | Verified | Reconstructed as software probes and serial bisection. Match chip state and cycle behavior are open. |
 | 32-ply hardware repetition, special generation and check modes | Verified | Reconstructed capture/promotion-only generation, selected check classes and legal-claim approximation. Optional opponent-hung extension is available for experiments. Its match enable bit and hung-piece detector remain uncertain. |
-| Delayed extensions and dual credit | Verified | Reconstructed in part. Credit thresholds, influence proxy and reuse policy are speculative. |
+| Delayed extensions and dual credit | Verified | Reconstructs the published cash-in formula and charges both sides when credit buys depth. Normal host recaptures use the delayed-credit path. Offset probing, credit generation, influence and reuse remain incomplete or approximate. |
 | 30 SP nodes, 480 ASICs and central control | Verified | Existing CPU root parallelism is a software approximation. |
 | Match reserve, fail-state panic and score drop | Verified in outline | Reserve size and polling details speculative. UCI pondering is a separate protocol behavior. |
 | Original feature weights, repertoire choices and full clock trace | Unrecovered | No historical settings inferred from exact-move agreement. |
