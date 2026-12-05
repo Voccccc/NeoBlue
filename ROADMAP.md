@@ -17,7 +17,7 @@ Keep each behavioral change independently switchable or committable. Compare lik
 
 The baseline and audit are versioned. Use `git --git-dir=.neoblue-history --work-tree=. log --oneline` from the workspace. The separate metadata directory was used because the managed workspace reserves `.git` as read-only.
 
-1. **Operational reconstruction.** Primary-source audit, baseline, working telemetry, and both IBM log variants for all six games. The importer validates the played clock markers and preserves recognized events. Completing the interpretation of unidentified trace fields remains open.
+1. **Evidence baseline.** Primary-source audit and both IBM log variants for all six games. The new importer verifies every ply against IBM's PGNs and stores the log events alongside each full move history. Ranked move agreement, PV comparison, depth sensitivity, book attribution and repeatability form the validation baseline. Some original trace field meanings remain unresolved. [Milestone 1 report](MILESTONE-1.md)
 2. **Operational reconstruction.** Built an optional extended book from 200 independent tournament games. The curated seed and override are independently configurable. Expanding comparable period coverage and sourcing original preparation remain open.
 3. **Partial.** One immutable placement image is generated and shared at the root. Reconstruct the other table families and add evidence for their parameters before expanding the image.
 4. **Partial.** Dedicated capture mode and an optional published quiescence control. Fast/slow cutoff stages, remaining generation masks and ROM behavior are open.
