@@ -12,6 +12,10 @@ Report completed depths, candidate comparisons, independently sampled games and 
 
 The new opening code reproduced the frozen book-off move, score, PV and software node count in all 260 rematch positions at completed depth 3, with 97/260 exact agreements. The legacy curated default recorded 100/260. The two new books together recorded 110/260, including 12/16 immediate book decisions and 12/18 offset-assisted searches. The 1997 Game 2 replay matched six of eight moves IBM played automatically via NeoBlue search. It assigned neither published Game 2 bonus. The 1996 statistics-only replay matched 6/13 opening turns. [Milestone 2 methodology and Game 2 results](MILESTONE-2.md) · [Full rematch replay](data/milestone-2-match.json.gz)
 
+## Milestone 3 chip evaluation
+
+On 227 paired IBM static evaluations, the mean absolute difference under the White score convention went from 41.99 to 40.56 printed points. On the separate 260-position book-off move replay at depth 3, the reconstructed profile matched 90 moves versus 97 for the default profile. Both cohorts used full game histories. The new evaluator is opt-in. [Milestone 3 results and scope](MILESTONE-3.md) · [Static score report](data/milestone-3-evaluation.json.gz) · [Move replay](data/milestone-3-chip-replay.json.gz)
+
 ## Builds and matched samples
 
 The independent milestone reports are in `cmake-reference/milestone-{1..8}.json`. Each samples every 16th recorded turn, with 4 MiB hash, deterministic mode, up to 500,000 visits, and depths 1–3. The rematch sample was 9/19 at depth 3 in all builds. The evaluation-image stage changed the Deep Blue I sample from 7/21 to 6/21. That shallow workload does not exercise the host credit or parallel dispatcher at depth.

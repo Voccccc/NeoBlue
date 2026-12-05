@@ -231,6 +231,8 @@ struct Options {
     bool historicalDraws = true;
     bool threePieceEndgames = true;
     bool rootEvaluation = true;
+    bool chipEvaluation = false;
+    int chipFastWindow = 0;
     bool logClockReserve = true;
 };
 static bool parseMove(Board& b,const std::string& text,Move& out);
@@ -452,8 +454,14 @@ public:
                         }
     }
 
+    uint32_t packed(int address) const {
+        const Entry& entry=table[address];
+        return uint32_t(std::clamp(entry.base,0,63)) | (uint32_t(4-entry.sameWing)<<6 & 0xc0u)
+            | (uint32_t(4-entry.oppositeWing)<<8 & 0x300u);
+    }
+
     int score(const Board& b, const EvalParams& p, int phase, int sideIndex, int file,
-              bool semiOpen, bool unopposed) const {
+              bool semiOpen, bool unopposed, const uint32_t* words = nullptr) const {
         if (!enabled) return semiOpen ? (unopposed ? p.rookOpen : p.semiOpenRook) : 0;
 
         const int side = sideIndex == 0 ? 1 : -1;
@@ -489,7 +497,9 @@ public:
         const bool bothCastled = b.castled[0] != NeitherWing && b.castled[1] != NeitherWing;
         auto read = [&](bool open, int block, bool semi, int rooks) {
             // A promoted third rook shares the two-rook hardware bucket.
-            const Entry& entry = table[index(open, block, semi, std::min(2, rooks), centrality)];
+            const int address=index(open, block, semi, std::min(2, rooks), centrality);
+            const uint32_t raw=words?words[address]:0;
+            const Entry entry=words?Entry{int(raw&63),4-int((raw>>6)&3),4-int(raw>>8)}:table[address];
             if (!bothCastled || !nearKing) return entry.base;
             int multiplier = b.castled[0] == b.castled[1] ? entry.sameWing : entry.oppositeWing;
             return entry.base + entry.base * multiplier * phase / 48;
@@ -597,6 +607,8 @@ static int evaluate(const Board& b, const EvalParams& p, const RookFileTable& ro
     return scoreCp((score+(b.side==1?p.tempo:-p.tempo))*b.side);
 }
 
+#include "chip_evaluation.h"
+
 struct TTEntry {uint64_t key=0;int32_t score=0;int8_t depth=-1;uint8_t bound=0;uint32_t best=0;uint16_t age=0;};
 enum { EXACT=1, LOWER=2, UPPER=3 };
 
@@ -634,6 +646,7 @@ static int cashExtensionCredit(int& mine, int& theirs) {
 struct Shared {
     std::atomic<bool> stop{false};
     std::atomic<uint64_t> nodes{0}, hostNodes{0}, chipNodes{0}, chipQnodes{0}, chipProbes{0}, cutoffs{0};
+    std::atomic<uint64_t> fastEvaluations{0}, slowEvaluations{0};
     std::atomic<uint64_t> chipMatingChecks{0}, chipSingularChecks{0};
     std::atomic<uint64_t> chipAborts{0}, chipOffsetProbes{0}, chipRootExtensions{0}, chipPawnExtensions{0};
     std::atomic<uint64_t> chipCaptureMode{0}, chipHungExtensions{0};
@@ -688,6 +701,7 @@ struct ChipJob {
     bool aborted = false;
     bool ignoreRepetition = false;
     const std::vector<Move>* extensions = nullptr;
+    int slowEstimateWhite = 0;
 
     bool visit() {
         if (remaining < 0) return true;
@@ -718,10 +732,28 @@ public:
     std::vector<Move> pv[MAX_PLY];
     unsigned clockPoll = 0;
     const EvaluationImage* image;
-    explicit Searcher(const Options& o,Shared* sh,const EvaluationImage* evalImage=nullptr):opt(o),shared(sh),rookFiles(o.eval),image(evalImage){size_t n=std::max<size_t>(1024,size_t(std::max(1,o.hashMB))*1024*1024/sizeof(TTEntry));tt.resize(n);}
+    const chip_eval::Image* chipImage;
+    explicit Searcher(const Options& o,Shared* sh,const EvaluationImage* evalImage=nullptr,
+                      const chip_eval::Image* config=nullptr):opt(o),shared(sh),rookFiles(o.eval),image(evalImage),chipImage(config){size_t n=std::max<size_t>(1024,size_t(std::max(1,o.hashMB))*1024*1024/sizeof(TTEntry));tt.resize(n);}
 
     int staticEvaluation(const Board& b) const {
+        if (chipImage) return chip_eval::score(b,*chipImage);
         return evaluate(b, opt.eval, rookFiles, image);
+    }
+
+    bool chipStaticAtLeast(const Board& b, int threshold, ChipJob* job) {
+        if (!chipImage) return staticEvaluation(b)>=threshold;
+        const chip_eval::Pieces pieces(b);
+        auto fast=chip_eval::fast(b,*chipImage,pieces);
+        shared->fastEvaluations.fetch_add(1,std::memory_order_relaxed);
+        if (opt.chipFastWindow && job) {
+            const int estimate=scoreCp((fast.fast+job->slowEstimateWhite)*b.side);
+            if (std::abs(estimate-threshold)>scoreCp(opt.chipFastWindow)) return estimate>=threshold;
+        }
+        const auto full=chip_eval::full(b,*chipImage,pieces,fast);
+        shared->slowEvaluations.fetch_add(1,std::memory_order_relaxed);
+        if (job) job->slowEstimateWhite=(3*job->slowEstimateWhite+full.total-fast.fast)/4;
+        return scoreCp(full.total*b.side)>=threshold;
     }
     bool shouldStop() {
         if (shared->stop.load(std::memory_order_relaxed)) return true;
@@ -783,7 +815,7 @@ public:
 
     int drawValue(const Board& b, int distance = 0) const {
         if (!opt.historicalDraws) return 0;
-        const int positional = displayCp(staticEvaluation(b)) - opt.eval.tempo;
+        const int positional = displayCp(staticEvaluation(b)) - (chipImage ? chipImage->tempo(b.side<0) : opt.eval.tempo);
         if (!distance) return std::clamp(positional / 32, -DRAW_TIE_LIMIT, DRAW_TIE_LIMIT);
         const int urgency = std::clamp(5 - distance / 2, 1, DRAW_TIE_LIMIT);
         return positional < 0 ? urgency : positional > 0 ? -urgency : 0;
@@ -968,7 +1000,7 @@ public:
         const int repetition = job && job->ignoreRepetition ? 0 : repetitionDistance(b, b.repetitionHash(), ply);
         const bool draw = b.half >= 100 || b.insufficientMaterial() || repetition;
         const bool standPat = !draw && !endgameEligible(b) && depth <= 0 && !check
-            && staticEvaluation(b) >= threshold;
+            && chipStaticAtLeast(b,threshold,job);
         const int sideIndex = b.side > 0 ? 0 : 1;
         const bool allowMating = checks.mating[sideIndex] > 0;
         const bool allowSingular = checks.singular[sideIndex] > 0;
@@ -992,7 +1024,7 @@ public:
         auto known = endgameValue(b, ply);
         if (known && *known >= threshold) return true;
         if (standPat || (!known && endgameEligible(b) && depth <= 0 && !check
-                         && staticEvaluation(b) >= threshold)) return true;
+                         && chipStaticAtLeast(b,threshold,job))) return true;
 
         if (ply == MAX_PLY - 1 || (depth <= 0 && qdepth >= 16))
             return staticEvaluation(b) >= threshold;
@@ -1353,6 +1385,39 @@ struct Engine {
     Options opt; Board pos; BookData book;bool bookLoaded=false;std::thread worker; Shared* active=nullptr; std::mutex stateMutex;
     Engine(){pos.setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");}
     ~Engine(){stop();}
+    void evaluationDiagnostic(const std::string& command, std::istream& input) {
+        stop();
+        const Board root=pos;
+        if (command=="evalconfig") {
+            chip_eval::Image(root,opt.eval,opt.rootEvaluation).dump(std::cout);
+            return;
+        }
+        Board leaf=root;
+        std::string token;
+        if (input>>token) {
+            if (token!="moves") {
+                std::cout << "info string eval_error expected moves" << std::endl;
+                return;
+            }
+            while (input>>token) {
+                Move move;
+                if (!parseMove(leaf,token,move)) {
+                    std::cout << "info string eval_error illegal move " << token << std::endl;
+                    return;
+                }
+                leaf.make(move);
+            }
+        }
+        if (command=="evallegacy") {
+            const EvaluationImage image(root,opt.eval);
+            const int score=displayCp(evaluate(leaf,opt.eval,RookFileTable(opt.eval),opt.rootEvaluation?&image:nullptr));
+            std::cout << "info string eval_legacy total=" << score*leaf.side << " side_to_move=" << score << std::endl;
+            return;
+        }
+        const chip_eval::Image image(root,opt.eval,opt.rootEvaluation);
+        const chip_eval::Pieces pieces(leaf);
+        chip_eval::full(leaf,image,pieces,chip_eval::fast(leaf,image,pieces)).dump(std::cout,leaf,image,pieces);
+    }
     void stop() {
         {
             std::lock_guard<std::mutex> lock(stateMutex);
@@ -1452,12 +1517,15 @@ struct Engine {
         worker=std::thread([this,root,s,maxd,sh,searchmoves,searchBook](){
             Board b=root;Options workerOpt=opt;int threadCount=opt.mode=="Deterministic"?1:std::max(1,opt.threads);workerOpt.hashMB=std::max(1,opt.hashMB/threadCount);
             std::optional<EvaluationImage> image;
-            if (workerOpt.rootEvaluation) image.emplace(root, workerOpt.eval);
-            const auto* chipImage = image ? &*image : nullptr;
-            Searcher se(workerOpt,s,chipImage);std::vector<std::unique_ptr<Searcher>> extra;for(int i=1;i<threadCount;++i)extra.emplace_back(new Searcher(workerOpt,s,chipImage));
-            if (chipImage && workerOpt.diagnostics)
-                std::cout << "info string eval_image phase=" << chipImage->rootPhase
-                          << " checksum=" << chipImage->checksum << std::endl;
+            std::optional<chip_eval::Image> config;
+            if (workerOpt.chipEvaluation) config.emplace(root,workerOpt.eval,workerOpt.rootEvaluation);
+            else if (workerOpt.rootEvaluation) image.emplace(root, workerOpt.eval);
+            const auto* legacyImage=image?&*image:nullptr;
+            const auto* chipImage=config?&*config:nullptr;
+            Searcher se(workerOpt,s,legacyImage,chipImage);std::vector<std::unique_ptr<Searcher>> extra;for(int i=1;i<threadCount;++i)extra.emplace_back(new Searcher(workerOpt,s,legacyImage,chipImage));
+            if ((image || config) && workerOpt.diagnostics)
+                std::cout << "info string eval_image phase=" << (config?config->rootPhase:image->rootPhase)
+                          << " checksum=" << (config?config->checksum:image->checksum) << std::endl;
             Move best{};std::vector<Move> bestPv;auto start=Clock::now();
             std::vector<Move> rootMoves;b.legal(rootMoves);if(!searchmoves.empty())rootMoves.erase(std::remove_if(rootMoves.begin(),rootMoves.end(),[&](Move m){return std::find(searchmoves.begin(),searchmoves.end(),moveUci(m))==searchmoves.end();}),rootMoves.end());if(rootMoves.empty()){s->waitForPonderRelease();std::cout<<"bestmove 0000"<<std::endl;std::lock_guard<std::mutex>g(stateMutex);if(active==s)active=nullptr;return;}
             const uint64_t rootKey = root.hash();
@@ -1637,6 +1705,10 @@ struct Engine {
                 if (s->checkClock(true) || (std::abs(score) > MATE_BAND && MATE-std::abs(score) <= d))
                     break;
             }
+            if (config && workerOpt.diagnostics)
+                std::cout << "info string chip_eval fast_tests=" << s->fastEvaluations.load()
+                          << " slow_tests=" << s->slowEvaluations.load()
+                          << " fast_window_cp=" << workerOpt.chipFastWindow << std::endl;
             s->waitForPonderRelease();
             if (opt.diagnostics && s->normalBudgetMs >= 0)
                 std::cout << "info string clock normal_ms=" << s->normalBudgetMs
@@ -1999,17 +2071,18 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\nuciok"<<std::endl;}
       else if(cmd=="isready")std::cout<<"readyok"<<std::endl;
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
         if(k=="mode"){if(val=="1997"||val=="Unrestricted"||val=="Deterministic")e.opt.mode=val;}
         else if(k=="threads")e.opt.threads=std::clamp(std::stoi(val),1,32);else if(k=="hash")e.opt.hashMB=std::clamp(std::stoi(val),1,4096);else if(k=="ownbook")e.opt.ownBook=lower(val)=="true";else if(k=="bookfile"){e.opt.bookFile=val;e.invalidateBook();}else if(k=="extended book file"){e.opt.extendedBookFile=val;e.invalidateBook();}else if(k=="book override file"){e.opt.bookOverrideFile=val;e.invalidateBook();}else if(k=="historical draws")e.opt.historicalDraws=lower(val)=="true";else if(k=="three piece endgames")e.opt.threePieceEndgames=lower(val)=="true";else if(k=="diagnostics")e.opt.diagnostics=lower(val)=="true";else if(k=="log clock reserve")e.opt.logClockReserve=lower(val)=="true";else if(k=="move overhead")e.opt.moveOverhead=std::clamp(std::stoi(val),0,5000);else if(k=="deterministic nodes")e.opt.detNodes=std::max<uint64_t>(1,std::stoull(val));else if(k=="throughput limit")e.opt.throughput=std::stoull(val);
         else if(k=="chip repetition lookahead")e.opt.chip.repetitionLookahead=lower(val)=="true";else if(k=="chip square arbitration")e.opt.chip.squareArbitration=lower(val)=="true";else if(k=="chip opponent hung extension")e.opt.chip.extendOpponentHung=lower(val)=="true";else if(k=="chip mating checks")e.opt.chip.matingChecks=std::clamp(std::stoi(val),0,4);else if(k=="chip singular checks")e.opt.chip.singularChecks=std::clamp(std::stoi(val),0,4);
-        else if(k=="pawn value")e.opt.eval.pawn=std::stoi(val);else if(k=="knight value")e.opt.eval.knight=std::stoi(val);else if(k=="bishop value")e.opt.eval.bishop=std::stoi(val);else if(k=="rook value")e.opt.eval.rook=std::stoi(val);else if(k=="queen value")e.opt.eval.queen=std::stoi(val);else if(k=="bishop pair")e.opt.eval.bishopPair=std::stoi(val);else if(k=="doubled pawn")e.opt.eval.doubledPawn=std::stoi(val);else if(k=="isolated pawn")e.opt.eval.isolatedPawn=std::stoi(val);else if(k=="passed pawn")e.opt.eval.passedPawn=std::stoi(val);else if(k=="pawn advance")e.opt.eval.pawnAdvance=std::stoi(val);else if(k=="passed advance")e.opt.eval.passedAdvance=std::stoi(val);else if(k=="backward pawn")e.opt.eval.backwardPawn=std::stoi(val);else if(k=="pawn majority")e.opt.eval.pawnMajority=std::stoi(val);else if(k=="historical extensions")e.opt.historicalExtensions=lower(val)=="true";else if(k=="chip root alternatives")e.opt.chip.rootAlternatives=std::clamp(std::stoi(val),0,3);else if(k=="chip job nodes")e.opt.chip.jobNodes=std::clamp(std::stoi(val),0,1000000);else if(k=="root evaluation generator")e.opt.rootEvaluation=lower(val)=="true";else if(k=="deep blue rook files")e.opt.eval.deepBlueRookFiles=lower(val)=="true";else if(k=="rook open file")e.opt.eval.rookOpen=std::stoi(val);else if(k=="rook seventh")e.opt.eval.rookSeventh=std::stoi(val);else if(k=="semi open rook")e.opt.eval.semiOpenRook=std::stoi(val);else if(k=="king shelter")e.opt.eval.kingShelter=std::stoi(val);else if(k=="king attack")e.opt.eval.kingAttack=std::stoi(val);else if(k=="pinned piece")e.opt.eval.pinnedPiece=std::stoi(val);else if(k=="central control")e.opt.eval.centralControl=std::stoi(val);else if(k=="tempo")e.opt.eval.tempo=std::stoi(val);else if(k=="outpost")e.opt.eval.outpost=std::stoi(val);else if(k=="mobility")e.opt.eval.mobility=std::stoi(val);
+        else if(k=="pawn value")e.opt.eval.pawn=std::stoi(val);else if(k=="knight value")e.opt.eval.knight=std::stoi(val);else if(k=="bishop value")e.opt.eval.bishop=std::stoi(val);else if(k=="rook value")e.opt.eval.rook=std::stoi(val);else if(k=="queen value")e.opt.eval.queen=std::stoi(val);else if(k=="bishop pair")e.opt.eval.bishopPair=std::stoi(val);else if(k=="doubled pawn")e.opt.eval.doubledPawn=std::stoi(val);else if(k=="isolated pawn")e.opt.eval.isolatedPawn=std::stoi(val);else if(k=="passed pawn")e.opt.eval.passedPawn=std::stoi(val);else if(k=="pawn advance")e.opt.eval.pawnAdvance=std::stoi(val);else if(k=="passed advance")e.opt.eval.passedAdvance=std::stoi(val);else if(k=="backward pawn")e.opt.eval.backwardPawn=std::stoi(val);else if(k=="pawn majority")e.opt.eval.pawnMajority=std::stoi(val);else if(k=="historical extensions")e.opt.historicalExtensions=lower(val)=="true";else if(k=="chip root alternatives")e.opt.chip.rootAlternatives=std::clamp(std::stoi(val),0,3);else if(k=="chip job nodes")e.opt.chip.jobNodes=std::clamp(std::stoi(val),0,1000000);else if(k=="chip evaluation")e.opt.chipEvaluation=lower(val)=="true";else if(k=="chip fast window")e.opt.chipFastWindow=std::clamp(std::stoi(val),0,400);else if(k=="root evaluation generator")e.opt.rootEvaluation=lower(val)=="true";else if(k=="deep blue rook files")e.opt.eval.deepBlueRookFiles=lower(val)=="true";else if(k=="rook open file")e.opt.eval.rookOpen=std::stoi(val);else if(k=="rook seventh")e.opt.eval.rookSeventh=std::stoi(val);else if(k=="semi open rook")e.opt.eval.semiOpenRook=std::stoi(val);else if(k=="king shelter")e.opt.eval.kingShelter=std::stoi(val);else if(k=="king attack")e.opt.eval.kingAttack=std::stoi(val);else if(k=="pinned piece")e.opt.eval.pinnedPiece=std::stoi(val);else if(k=="central control")e.opt.eval.centralControl=std::stoi(val);else if(k=="tempo")e.opt.eval.tempo=std::stoi(val);else if(k=="outpost")e.opt.eval.outpost=std::stoi(val);else if(k=="mobility")e.opt.eval.mobility=std::stoi(val);
       }
       else if(cmd=="ucinewgame"){e.stop();}
       else if(cmd=="position"){e.setPosition(line.substr(9));}
       else if(cmd=="go"){e.go(line.substr(3));}
+      else if(cmd=="eval"||cmd=="evallegacy"||cmd=="evalconfig")e.evaluationDiagnostic(cmd,in);
       else if(cmd=="ponderhit"){e.ponderHit();}
       else if(cmd=="stop"){e.stop();}
       else if(cmd=="quit"){e.stop();break;}

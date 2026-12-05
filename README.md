@@ -78,6 +78,20 @@ setoption name Diagnostics value true
 
 With diagnostics enabled, `book_decision` identifies an immediate `repertoire`, `override`, or `extended_auto` move. `book_offset` identifies a candidate whose root search window was adjusted. [Milestone 2 evidence, corpus provenance, and reproduction](MILESTONE-2.md)
 
+## Chip evaluation
+
+Set `Chip Evaluation` to `true` to search with the reconstructed root configuration. The earlier evaluator is the default for comparison. `Root Evaluation Generator` controls root-context generation. `Chip Fast Window` controls when modeled chip threshold tests may accept the fast estimate. Its default of zero runs both stages for those tests.
+
+```text
+setoption name Chip Evaluation value true
+position startpos moves e2e4 e7e5
+evalconfig
+eval moves g1f3 b8c6
+evallegacy
+```
+
+`evalconfig` dumps the 54 logical registers, 8,096 table words, generator inputs, and leaf material scaling. `eval` reports the two stages and the full component breakdown, with optional moves applied under the same root configuration. These diagnostic commands are available independently of the evaluator selected for search. [Milestone 3 formats, evidence, and comparisons](MILESTONE-3.md)
+
 ## Draws and endgames
 
 `Historical Draws` enables secondary scores for draws and a search for a legal move that can claim repetition. Supply the move history to enable that claim. The repetition hash accounts for an en passant square only when a legal capture exists.
