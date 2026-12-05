@@ -24,6 +24,7 @@ from deep_blue_traces import REFERENCE
 ROOT = Path(__file__).resolve().parents[1]
 MATCH_PGN = ROOT / "data" / "kasparov-deep-blue-1997.pgn"
 SEED_BOOK = ROOT / "data" / "period-repertoire.book"
+MATCH_LOG_EXCERPTS = ROOT / "data" / "ibm-match-log-excerpts.json"
 BENCHMARK_VERSION = 1
 NEAR_GAP_CP = 15
 LARGE_GAP_CP = 50
@@ -332,6 +333,61 @@ def archived_traces(engine, games, args):
     return output
 
 
+def match_log_checks(engine, games, nodes):
+    positions = {position.key: position for game in games for position in game}
+    output = []
+    for entry in json.loads(MATCH_LOG_EXCERPTS.read_text(encoding="utf-8")):
+        side = {"white": chess.WHITE, "black": chess.BLACK}[entry["side"]]
+        position = positions[entry["game"], entry["turn"], side]
+        if position.board.parse_san(entry["played_san"]) != position.recorded:
+            raise ValueError(f"match log fixture disagrees with the recorded game: {entry}")
+        completed = []
+        for depth, san, score, logged_t in entry["completed"]:
+            move = position.board.parse_san(san)
+            completed.append({"iteration": depth, "move": move.uci(), "san": san,
+                              "score": score, "logged_t": logged_t})
+        row = {**entry, "completed": completed, "position": position.record()}
+        if nodes:
+            result = analyse(engine, position.board, depth=completed[-1]["iteration"],
+                             nodes=nodes, game=position.game)
+            row["neo_blue"] = result
+            row["overlap"] = [ref["iteration"] for ref in completed
+                              if ref["iteration"] in result["iterations"]]
+        output.append(row)
+    return {"input": input_identity(MATCH_LOG_EXCERPTS), "software_visit_cap": nodes,
+            "excerpts": output}
+
+
+def ibm_log_overlap(path, rows):
+    logs = json.loads(path.read_text(encoding="utf-8"))
+    scores = {}
+    for game, log in enumerate(logs["games"], 1):
+        for turn in log["turns"]:
+            leaders = {}
+            for event in turn["events"]:
+                if (event["kind"] == "score" and event["phase"] == "on_clock"
+                    and event["iteration"] and not event["timeout"] and event.get("pv_first")):
+                    leaders[event["iteration"][0]] = event
+            scores[game, turn["turn"], turn["side"]] = (turn["move"], leaders)
+    compared = []
+    for row in rows:
+        key = row["game"], row["move_number"], row["color"]
+        played, leaders = scores[key]
+        if row["recorded"] != played:
+            raise ValueError(f"IBM telemetry PGN mismatch at {key}")
+        board = chess.Board(row["fen"])
+        for depth in sorted(leaders.keys() & row["iterations"].keys()):
+            leader = leaders[depth]
+            if not board.is_legal(chess.Move.from_uci(leader["pv_first"])):
+                continue
+            measured = row["iterations"][depth]["move"]
+            compared.append({"game": key[0], "turn": key[1], "side": key[2], "iteration": depth,
+                             "ibm_move": leader["pv_first"], "ibm_line": leader["line"],
+                             "neoblue_move": measured, "agreed": measured == leader["pv_first"]})
+    return {"input": input_identity(path), "paired": len(compared),
+            "agreed": sum(row["agreed"] for row in compared), "iterations": compared}
+
+
 def behavior_checks(engine, args):
     # Independent rule/endgame fixtures, with no played match moves as targets.
     cases = [
@@ -455,6 +511,12 @@ def print_summary(report):
               f"depth {max(trace['iterations'], default=0)}, "
               f"played move first led at {trace['first_recorded_leader'] or 'unobserved'}, "
               f"{overlap} overlapping Deep Blue Jr. iterations")
+    excerpts = report["full_system_logs"]["excerpts"]
+    if report["full_system_logs"]["software_visit_cap"]:
+        matched = sum(bool(excerpt["overlap"]) for excerpt in excerpts)
+        print(f"  IBM full-system excerpts: {matched}/{len(excerpts)} with overlapping iterations")
+    if overlap := report.get("ibm_log_overlap"):
+        print(f"  IBM full-system on-clock coordinate leaders: {overlap['agreed']}/{overlap['paired']} agreed")
     checks = report["behavior_checks"]
     print(f"\nIndependent behavior checks: {sum(check['passed'] for check in checks)}/{len(checks)} passed")
     if "baseline_comparison" in report:
@@ -488,6 +550,10 @@ def parse_args():
     parser.add_argument("--stride", type=int, default=4, help="sample every Nth Deep Blue turn per game")
     parser.add_argument("--nodes", type=int, default=500_000, help="per-call replay and book visit cap")
     parser.add_argument("--trace-nodes", type=int, default=1_000_000)
+    parser.add_argument("--match-log-nodes", type=int, default=0,
+                        help="software visits for each full-system excerpt, 0 validates fixtures only")
+    parser.add_argument("--ibm-telemetry", type=Path,
+                        help="also compare on-clock iteration leaders using output from import_ibm_logs.py")
     parser.add_argument("--book-depth", type=int, default=1)
     parser.add_argument("--book-through", type=int, default=30, help="last full move to test against the book")
     parser.add_argument("--book-file", type=Path, default=SEED_BOOK)
@@ -506,10 +572,11 @@ def parse_args():
         args.score_depth = 3 if 3 in args.depths else max(args.depths)
     if (not all(1 <= depth <= 126 for depth in args.depths)
         or args.score_depth not in [0, *args.depths]
-        or not 1 <= args.book_depth <= 126 or args.book_through < 0
+        or not 1 <= args.book_depth <= 126 or args.book_through < 0 or args.match_log_nodes < 0
         or min(args.stride, args.nodes, args.trace_nodes, args.hash, args.jobs) < 1 or args.hash > 4096):
         parser.error("invalid depth, score depth, stride, node cap, hash, book range, or job count")
-    for path in (args.engine, args.pgn, args.book_file, args.extended_book, args.override_book, args.compare):
+    for path in (args.engine, args.pgn, args.book_file, args.extended_book, args.override_book,
+                 args.compare, args.ibm_telemetry):
         if path is not None and not path.is_file():
             parser.error(f"file does not exist: {path}")
     return args
@@ -528,6 +595,7 @@ def main():
     with chess.engine.SimpleEngine.popen_uci(str(args.engine.resolve())) as engine:
         engine.configure(engine_options(engine, args))
         traces = archived_traces(engine, games, args)
+        full_system_logs = match_log_checks(engine, games, args.match_log_nodes)
         checks = behavior_checks(engine, args)
         engine_name = engine.id.get("name")
     report = {
@@ -542,10 +610,13 @@ def main():
         "search": {"summary": replay_summary(search, args.depths), "positions": search},
         "book": {"summary": book_summary(book), "positions": book},
         "traces": traces, "behavior_checks": checks,
+        "full_system_logs": full_system_logs,
     }
     if args.reference_games:
         print("Replaying the Junior, 1996 and 1995 references with the same engine settings.", flush=True)
         report["reference_games"] = reference_replays(args)
+    if args.ibm_telemetry:
+        report["ibm_log_overlap"] = ibm_log_overlap(args.ibm_telemetry, search)
     if previous is not None:
         report["baseline_comparison"] = compare_reports(previous, report)
     print_summary(report)
