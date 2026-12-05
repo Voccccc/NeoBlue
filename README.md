@@ -137,3 +137,7 @@ This is a usable engine and an executable historical model, but not a claim of e
 ### Virtual RS/6000 SP cluster
 
 Set **Cluster Simulation** to **Deterministic** or **Async** to enable Milestone 6. One search thread models 30 SP nodes and 480 logical ASIC lanes. **Cluster Telemetry** exposes every node and lane. **Cluster Budget ms** sets an optional simulated time limit independently of the computer's speed. **Off** preserves unrestricted execution and the previous default. [Setup, timing assumptions and benchmarks](MILESTONE-6.md)
+
+### Historical match controller
+
+Set **Mode** to **1997** and **Historical Match** to **true** for persistent game history, historical time periods, ponder handling, and per-game repertoire selection. The full sequential replay can ingest IBM clock evidence independently of NeoBlue's moves. [UCI setup and replay](MILESTONE-7.md)

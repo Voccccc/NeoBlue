@@ -28,6 +28,7 @@
 #include "asic.h"
 #include "host_search.h"
 #include "sp_sim.h"
+#include "match_controller.h"
 
 namespace nb {
 using Clock = std::chrono::steady_clock;
@@ -70,6 +71,8 @@ struct Options {
     bool asicEmulator = false;
     sp::Config cluster;
     bool clusterDetail=false;
+    bool matchController=false, offerPonder=true;
+    uint64_t matchClockRate=0;
     bool reconstructedHost = false;
     bool hostNoProgress = true;
     int asicAttackPlies = 0;
@@ -321,14 +324,36 @@ struct Shared {
     std::atomic<int> rootResearches{0};
     std::atomic<bool> rootDropped{false}, timedOut{false}, panicUsed{false};
     Clock::time_point normalDeadline=Clock::time_point::max(), hardDeadline=Clock::time_point::max();
-    bool matchClock=false, pondering=false;
+    bool matchClock=false, pondering=false, matchSession=false, hitConfirmed=false, modelClock=false;
+    uint64_t clockRate=0;
+    std::atomic<uint64_t> clusterMilliseconds{0};
+    Clock::time_point chargedFrom=Clock::time_point::max();
+    const char* clockStop="none";
     int normalBudgetMs=-1, hardBudgetMs=-1;
     int ponderCreditMs=0;
+    int whiteClock=-1, blackClock=-1, movesToGo=0;
+    bool explicitMoveTime=false;
     std::mutex deadlineMutex;
     std::condition_variable ponderChanged;
     uint64_t nodeLimit=0,rateLimit=0;Clock::time_point started=Clock::now();
 
+    Clock::time_point clockNow() const {
+        if (clockRate) {
+            const auto visits=nodes.load(std::memory_order_relaxed);
+            return started+std::chrono::milliseconds(visits/clockRate*1000+visits%clockRate*1000/clockRate);
+        }
+        if (modelClock) return started+std::chrono::milliseconds(clusterMilliseconds.load());
+        return Clock::now();
+    }
+
+    int chargedMs() const {
+        if (chargedFrom==Clock::time_point::max()) return 0;
+        return int(std::clamp<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            clockNow()-chargedFrom).count(),0,2147483647));
+    }
+
     void startClock(Clock::time_point now, int priorSearchMs=0) {
+        chargedFrom=now;
         ponderCreditMs = std::clamp(priorSearchMs, 0, normalBudgetMs);
         normalDeadline = now + std::chrono::milliseconds(normalBudgetMs - ponderCreditMs);
         hardDeadline = now + std::chrono::milliseconds(hardBudgetMs);
@@ -341,11 +366,14 @@ struct Shared {
 
     bool checkClock(bool iterationComplete = false) {
         std::lock_guard<std::mutex> lock(deadlineMutex);
-        auto decision = matchClockDecision(Clock::now(), normalDeadline, hardDeadline,
+        if (stop.load(std::memory_order_relaxed)) return true;
+        const auto now=clockNow();
+        auto decision = matchClockDecision(now, normalDeadline, hardDeadline,
                                            !iterationComplete && rootResearches.load() > 0,
                                            !iterationComplete && rootDropped.load());
         if (decision == ClockDecision::Panic) panicUsed.store(true);
         if (decision == ClockDecision::Stop) {
+            clockStop=now>=hardDeadline?"panic_limit":iterationComplete?"iteration_complete":"normal_limit";
             timedOut.store(true);
             stop.store(true);
         }
@@ -448,6 +476,9 @@ public:
         return scoreCp(full.total*b.side)>=threshold;
     }
     bool shouldStop() {
+        const bool tick=machine && !logicalNode && shared->modelClock &&
+            shared->clusterMilliseconds.exchange(machine->now()/1000000,std::memory_order_relaxed)
+                !=machine->now()/1000000;
         if (shared->stop.load(std::memory_order_relaxed) || remoteStopped()) return true;
         if (machine && !logicalNode && machine->settings().budget &&
             machine->now()>=machine->settings().budget) {
@@ -467,7 +498,7 @@ public:
             while (Clock::now() < target && !shared->checkClock())
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        if ((clockPoll++ & 127) == 0) return shared->checkClock();
+        if ((clockPoll++ & 127)==0 || tick) return shared->checkClock();
         return shared->stop.load(std::memory_order_relaxed);
     }
     static void raiseMax(std::atomic<int>& maximum, int ply) {
@@ -1581,7 +1612,71 @@ public:
 struct Engine {
     Options opt; Board pos; BookData book;bool bookLoaded=false;std::thread worker; Shared* active=nullptr; std::mutex stateMutex;
     std::mutex outputMutex;
-    Engine(){pos.setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");}
+    static constexpr const char* StartFen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    match::Controller matchState;
+    match::Position staged{StartFen,{}};
+    std::optional<match::Position> abandoned;
+    struct Observation { int white=-1, black=-1, normal=-1, hard=-1, credit=0; };
+    Observation observation;
+    struct BookSelection { bool enabled; std::string repertoire, extended, overrideFile; };
+    std::optional<BookSelection> matchBooks;
+    Engine(){pos.setFen(StartFen);}
+    bool historicalMatch() const { return opt.matchController && opt.mode=="1997"; }
+    bool openingHistory(const match::Position& root) const { return root.initial==StartFen; }
+    void newGame(bool resetBoard=false) {
+        stop();
+        matchState.newGame();
+        if (matchBooks) bookLoaded=false;
+        matchBooks.reset();
+        abandoned.reset();
+        observation={};
+        if (resetBoard) {
+            pos.setFen(StartFen);
+            staged={StartFen,{}};
+        }
+    }
+
+    void resetMatchSettings() {
+        stop();
+        matchState={};
+        if (matchBooks) bookLoaded=false;
+        matchBooks.reset();
+        abandoned.reset();
+        observation={};
+    }
+
+    void commitPosition() {
+        if (!historicalMatch()) return;
+        stop();
+        matchState.acceptRoot(staged,openingHistory(staged));
+    }
+    void matchStatus() {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        const auto repeat=pos.positionHistory.empty()?0:
+            std::count(pos.positionHistory.begin(),pos.positionHistory.end(),pos.positionHistory.back());
+        std::lock_guard<std::mutex> output(outputMutex);
+        std::cout<<"info string match_state game="<<matchState.game()<<" epoch="<<matchState.epoch()
+                 <<" ply="<<matchState.ply()<<" staged_ply="<<staged.moves.size()
+                 <<" confirmed="<<matchState.confirmed()<<" book="<<matchState.books()
+                 <<" hits="<<matchState.ponderHits()<<" misses="<<matchState.ponderMisses()
+                 <<" white_ms="<<matchState.balance(1)<<" black_ms="<<matchState.balance(-1)
+                 <<" moves_to_control="<<match::movesRemaining(pos.full)
+                 <<" repetitions="<<repeat<<" claim="<<(repeat>=3?"threefold":pos.half>=100?"fifty_move":"none")
+                 <<" repertoire_locked="<<bool(matchBooks)<<" guess="<<matchState.guess()<<std::endl;
+    }
+    void matchClockInput(std::istream& in) {
+        if (!historicalMatch()) return;
+        Observation next;
+        if (!(in>>next.white>>next.black) || next.white < -1 || next.black < -1) return;
+        // Optional timing evidence is supplied for the upcoming search only.
+        std::string rest;
+        if (in>>rest) {
+            std::istringstream value(rest);
+            if (!(value>>next.normal) || !value.eof() || !(in>>next.hard>>next.credit)
+                || next.normal<0 || next.hard<next.normal || next.credit<0) return;
+        }
+        observation=next;
+    }
     ~Engine(){stop();}
     void evaluationDiagnostic(const std::string& command, std::istream& input) {
         stop();
@@ -1621,6 +1716,7 @@ struct Engine {
             std::lock_guard<std::mutex> lock(stateMutex);
             if (active) {
                 std::lock_guard<std::mutex> clockLock(active->deadlineMutex);
+                if (active->matchSession && active->pondering) abandoned=staged;
                 active->stop.store(true);
                 active->pondering = false;
                 active->ponderChanged.notify_all();
@@ -1628,30 +1724,52 @@ struct Engine {
         }
         if (worker.joinable()) worker.join();
     }
-    void invalidateBook(){bookLoaded=false;}
+    void invalidateBook(){if (!matchBooks) bookLoaded=false;}
     void ponderHit() {
         std::lock_guard<std::mutex> lock(stateMutex);
         if (!active) return;
         std::lock_guard<std::mutex> clockLock(active->deadlineMutex);
         if (!active->pondering) return;
         active->pondering = false;
-        if (active->normalBudgetMs >= 0) {
-            const auto now = Clock::now();
-            const auto alreadySearched = std::chrono::duration_cast<std::chrono::milliseconds>(
-                now - active->started).count();
-            const int credit = active->matchClock
-                ? int(std::min<int64_t>(alreadySearched, active->normalBudgetMs)) : 0;
-            active->startClock(now, credit);
+        active->hitConfirmed=true;
+        if (active->matchSession) {
+            matchState.acceptRoot(staged,openingHistory(staged));
+            matchState.prediction(true);
+            if (observation.white>=0) active->whiteClock=observation.white;
+            if (observation.black>=0) active->blackClock=observation.black;
+            matchState.observe(active->whiteClock,active->blackClock);
+            if (!active->explicitMoveTime && (observation.white>=0 || observation.black>=0)) {
+                const auto target=match::allocate(matchState.balance(pos.side),pos.full,active->movesToGo,
+                                                  opt.moveOverhead,opt.logClockReserve);
+                active->normalBudgetMs=target.normal;
+                active->hardBudgetMs=target.hard;
+                active->matchClock=target.normal>=0;
+            }
+            if (observation.normal>=0) {
+                active->normalBudgetMs=observation.normal;
+                active->hardBudgetMs=observation.hard;
+                active->matchClock=true;
+            }
+            abandoned.reset();
         }
+        if (active->normalBudgetMs >= 0) {
+            const auto now=active->clockNow();
+            const auto searched=std::chrono::duration_cast<std::chrono::milliseconds>(now-active->started).count();
+            const int credit=active->matchClock
+                ? int(std::min<int64_t>(active->matchSession && observation.normal>=0?observation.credit:searched,
+                                        active->normalBudgetMs)) : 0;
+            active->startClock(now,credit);
+        }
+        if (active->matchSession) observation={};
         active->ponderChanged.notify_all();
     }
     const BookData* bookData() {
-        if (!opt.ownBook) return nullptr;
+        if (!(matchBooks?matchBooks->enabled:opt.ownBook)) return nullptr;
         if (!bookLoaded) {
             book = BookData{};
-            book.load(opt.bookFile, BookData::Role::Repertoire);
-            book.load(opt.extendedBookFile, BookData::Role::Extended);
-            book.load(opt.bookOverrideFile, BookData::Role::Override);
+            book.load(matchBooks?matchBooks->repertoire:opt.bookFile, BookData::Role::Repertoire);
+            book.load(matchBooks?matchBooks->extended:opt.extendedBookFile, BookData::Role::Extended);
+            book.load(matchBooks?matchBooks->overrideFile:opt.bookOverrideFile, BookData::Role::Override);
             bookLoaded = true;
         }
         return &book;
@@ -1663,32 +1781,111 @@ struct Engine {
         if (!direct.move.empty()) return direct;
         return {db->decisiveExtendedMove(board), "extended_auto"};
     }
-    void setPosition(const std::string& line){stop();std::istringstream in(line);std::string tok;in>>tok;Board b;if(tok=="startpos"){b.setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");in>>tok;}else if(tok=="fen"){std::string fen,part;for(int i=0;i<6&&in>>part;++i){if(i)fen+=' ';fen+=part;}if(!b.setFen(fen))return;in>>tok;}if(tok=="moves"){std::string m;while(in>>m){Move mv;if(!parseMove(b,m,mv))break;b.make(mv);}}std::lock_guard<std::mutex>g(stateMutex);pos=b;}
-    void go(const std::string& line){stop();Board root;{std::lock_guard<std::mutex>g(stateMutex);root=pos;}bool analysis=line.find("searchmoves")!=std::string::npos||line.find("infinite")!=std::string::npos||line.find("ponder")!=std::string::npos;
-        const auto decision = analysis ? BookData::Decision{} : bookMove(root);
-        if (!decision.move.empty()) {
-            std::cout << "info string opening book\n";
-            if (opt.diagnostics)
-                std::cout << "info string book_decision source=" << decision.source
-                          << " move=" << decision.move << '\n';
-            std::cout << "bestmove " << decision.move << std::endl;
-            return;
+    void setPosition(const std::string& line) {
+        std::istringstream in(line);
+        std::string token;
+        in>>token;
+        match::Position next;
+        if (token=="startpos") next.initial=StartFen;
+        else if (token=="fen") {
+            for (int i=0;i<6;++i) {
+                if (!(in>>token)) return;
+                if (i) next.initial+=' ';
+                next.initial+=token;
+            }
+        } else return;
+        Board board;
+        if (!board.setFen(next.initial)) return;
+        next.firstMove=board.full;
+        next.firstSide=board.side;
+        if (in>>token) {
+            if (token!="moves") return;
+            while (in>>token) {
+                Move move;
+                if (!parseMove(board,token,move)) return;
+                board.make(move);
+                next.moves.push_back(moveUci(move));
+            }
         }
-        auto sh=std::make_shared<Shared>();Shared* s=sh.get();{std::lock_guard<std::mutex>g(stateMutex);active=s;}
+        stop();
+        std::lock_guard<std::mutex> lock(stateMutex);
+        if (next.initial!=staged.initial || next.moves!=staged.moves) observation={};
+        staged=std::move(next);
+        pos=std::move(board);
+    }
+
+    std::string bookGuess(Board root,Move move) {
+        root.make(move);
+        return bookMove(root).move;
+    }
+
+    void go(const std::string& line) {
+        stop();
+        const Board root=pos;
+        const auto rootPosition=staged;
+        auto sh=std::make_shared<Shared>();
+        Shared* s=sh.get();
         std::istringstream in(line);std::vector<std::string> args;std::string tok;while(in>>tok)args.push_back(tok);
         int movetime=-1,wtime=-1,btime=-1,winc=0,binc=0,movestogo=0,depth=0,mate=0;uint64_t nodes=0;bool ponder=false,infinite=false;std::vector<std::string> searchmoves;
         auto isGoWord=[](const std::string& x){return x=="movetime"||x=="wtime"||x=="btime"||x=="winc"||x=="binc"||x=="movestogo"||x=="depth"||x=="mate"||x=="nodes"||x=="infinite"||x=="ponder"||x=="searchmoves";};
         for(size_t i=0;i<args.size();++i){const auto& x=args[i];if(x=="movetime"&&i+1<args.size())movetime=std::stoi(args[++i]);else if(x=="wtime"&&i+1<args.size())wtime=std::stoi(args[++i]);else if(x=="btime"&&i+1<args.size())btime=std::stoi(args[++i]);else if(x=="winc"&&i+1<args.size())winc=std::stoi(args[++i]);else if(x=="binc"&&i+1<args.size())binc=std::stoi(args[++i]);else if(x=="movestogo"&&i+1<args.size())movestogo=std::stoi(args[++i]);else if(x=="depth"&&i+1<args.size())depth=std::stoi(args[++i]);else if(x=="mate"&&i+1<args.size())mate=std::stoi(args[++i]);else if(x=="nodes"&&i+1<args.size())nodes=std::stoull(args[++i]);else if(x=="infinite")infinite=true;else if(x=="ponder")ponder=true;else if(x=="searchmoves"){for(++i;i<args.size()&&!isGoWord(args[i]);++i)searchmoves.push_back(args[i]);if(i<args.size())--i;}}
-        const int remain = root.side == 1 ? wtime : btime;
-        const int increment = root.side == 1 ? winc : binc;
-        s->pondering = ponder;
+        const bool playing=!infinite && searchmoves.empty();
+        s->matchSession=historicalMatch() && playing && !mate;
+        s->clockRate=s->matchSession?opt.matchClockRate:0;
+        s->modelClock=s->matchSession && !s->clockRate && opt.cluster.policy!=sp::Policy::Off;
+        Observation input;
+        if (s->matchSession) {
+            if (!matchBooks) matchBooks=BookSelection{opt.ownBook,opt.bookFile,opt.extendedBookFile,opt.bookOverrideFile};
+            input=std::exchange(observation,{});
+            if (wtime<0) wtime=input.white;
+            if (btime<0) btime=input.black;
+            if (!ponder) {
+                matchState.acceptRoot(rootPosition,openingHistory(rootPosition));
+                if (abandoned && abandoned->initial==rootPosition.initial &&
+                    abandoned->moves.size()==rootPosition.moves.size() && !rootPosition.moves.empty() &&
+                    std::equal(abandoned->moves.begin(),abandoned->moves.end()-1,rootPosition.moves.begin()) &&
+                    abandoned->moves.back()!=rootPosition.moves.back()) matchState.prediction(false);
+                abandoned.reset();
+                matchState.observe(wtime,btime);
+            }
+        }
+        int remain=root.side==1?wtime:btime;
+        if (remain<0 && s->matchSession)
+            remain=ponder?matchState.observeContinuation(rootPosition,root.side):matchState.balance(root.side);
+        const int increment=root.side==1?winc:binc;
+        s->pondering=ponder;
+        s->whiteClock=wtime;
+        s->blackClock=btime;
+        s->movesToGo=movestogo;
+        s->explicitMoveTime=movetime>=0;
+        Board bookRoot=root;
+        const auto decision=(playing && (!ponder || s->matchSession))?bookMove(bookRoot):BookData::Decision{};
+        if (!decision.move.empty() && !ponder) {
+            Move move;
+            std::string guess;
+            if (s->matchSession && parseMove(bookRoot,decision.move,move)) {
+                guess=opt.offerPonder?bookGuess(bookRoot,move):std::string{};
+                matchState.save({decision.move,guess,0,true});
+            }
+            std::cout<<"info string opening book\n";
+            if (opt.diagnostics)
+                std::cout<<"info string book_decision source="<<decision.source<<" move="<<decision.move<<'\n';
+            std::cout<<"bestmove "<<decision.move;
+            if (!guess.empty()) std::cout<<" ponder "<<guess;
+            std::cout<<std::endl;
+            return;
+        }
         s->nodeLimit = nodes;
         if (opt.mode == "Deterministic") {
             s->nodeLimit = nodes ? nodes : opt.detNodes;
-        } else if (!infinite && (movetime >= 0 || remain >= 0)) {
+        } else if (!infinite && (movetime>=0 || remain>=0 || (s->matchSession && input.normal>=0))) {
             s->matchClock = opt.mode == "1997" && movetime < 0;
             if (movetime >= 0) {
                 s->normalBudgetMs = s->hardBudgetMs = std::max(1, movetime - opt.moveOverhead);
+            } else if (s->matchSession) {
+                const auto target=match::allocate(remain,root.full,movestogo,opt.moveOverhead,opt.logClockReserve);
+                s->normalBudgetMs=input.normal>=0?input.normal:target.normal;
+                s->hardBudgetMs=input.hard>=0?input.hard:target.hard;
             } else {
                 if (movestogo <= 0) movestogo = s->matchClock ? matchMovesRemaining(root.full) : 30;
                 const int available = std::max(1, remain - opt.moveOverhead);
@@ -1702,7 +1899,7 @@ struct Engine {
                     ? std::clamp(remain / 3 - opt.moveOverhead, s->normalBudgetMs, available)
                     : s->normalBudgetMs;
             }
-            if (!ponder) s->startClock(Clock::now());
+            if (!ponder && s->normalBudgetMs>=0) s->startClock(s->clockNow(),input.credit);
         }
         if (opt.throughput && opt.mode != "Deterministic") s->rateLimit = opt.throughput;
         int maxd = depth ? std::min(depth, MAX_PLY - 2) : opt.maxDepth;
@@ -1712,7 +1909,32 @@ struct Engine {
             else if (opt.mode == "1997") maxd = 10;
         }
         const BookData* searchBook=bookData();
-        worker=std::thread([this,root,s,maxd,sh,searchmoves,searchBook](){
+        {std::lock_guard<std::mutex> lock(stateMutex); active=s;}
+        worker=std::thread([this,root,rootPosition,s,maxd,sh,searchmoves,searchBook,decision,ponder](){
+            if (!decision.move.empty()) {
+                s->waitForPonderRelease();
+                Board board=root;
+                Move move;
+                std::string guess;
+                {
+                    std::lock_guard<std::mutex> lock(stateMutex);
+                    if (s->hitConfirmed && parseMove(board,decision.move,move)) {
+                        guess=opt.offerPonder?bookGuess(board,move):std::string{};
+                        matchState.save({decision.move,guess,0,true});
+                    }
+                    if (active==s) active=nullptr;
+                }
+                std::lock_guard<std::mutex> output(outputMutex);
+                if (s->hitConfirmed) {
+                    std::cout<<"info string opening book\n";
+                    if (opt.diagnostics)
+                        std::cout<<"info string book_decision source="<<decision.source<<" move="<<decision.move<<'\n';
+                }
+                std::cout<<"bestmove "<<decision.move;
+                if (!guess.empty()) std::cout<<" ponder "<<guess;
+                std::cout<<std::endl;
+                return;
+            }
             Board b=root;
             Options workerOpt=opt;
             std::optional<sp::Machine> cluster;
@@ -2023,6 +2245,7 @@ struct Engine {
                 }
                 if (cluster && opt.diagnostics) cluster->report(std::cout,d,false);
                 output.unlock();
+                if (cluster && s->modelClock) s->clusterMilliseconds.store(cluster->now()/1000000);
                 if (s->checkClock(true) || (std::abs(score) > MATE_BAND && MATE-std::abs(score) <= d))
                     break;
             }
@@ -2039,16 +2262,32 @@ struct Engine {
                           << " attack_modes=" << s->asicAttackModes.load() << std::endl;
             output.unlock();
             s->waitForPonderRelease();
+            if (!best) best = rootMoves.front();
+            std::string guess;
+            if (opt.offerPonder && bestPv.size()>1 && bestPv.front()==best) guess=moveUci(bestPv[1]);
+            if (s->matchSession && (!ponder || s->hitConfirmed)) {
+                if (opt.offerPonder) {
+                    Board reply=root;
+                    reply.make(best);
+                    Move predicted;
+                    if (guess.empty() || !parseMove(reply,guess,predicted)) guess=bookMove(reply).move;
+                }
+                std::lock_guard<std::mutex> lock(stateMutex);
+                matchState.save({moveUci(best),guess,s->chargedMs(),false});
+            }
             output.lock();
             if (opt.diagnostics && s->normalBudgetMs >= 0)
                 std::cout << "info string clock normal_ms=" << s->normalBudgetMs
                           << " hard_ms=" << s->hardBudgetMs << " panic=" << s->panicUsed.load()
                           << " timeout=" << s->timedOut.load()
                           << " ponder_credit_ms=" << s->ponderCreditMs << std::endl;
-            if (!best) best = rootMoves.front();
+            if (s->matchSession && opt.diagnostics)
+                std::cout<<"info string match_search move="<<root.full<<" charged_ms="<<s->chargedMs()
+                         <<" clock_source="<<(s->clockRate?"visits":s->modelClock?"cluster":"wall")
+                         <<" stop="<<s->clockStop<<" ponder="<<(ponder?(s->hitConfirmed?"hit":"stopped"):"none")
+                         <<" history="<<rootPosition.moves.size()<<std::endl;
             std::cout << "bestmove " << moveUci(best);
-            if (bestPv.size() > 1 && bestPv.front() == best)
-                std::cout << " ponder " << moveUci(bestPv[1]);
+            if (!guess.empty()) std::cout<<" ponder "<<guess;
             std::cout << std::endl;
             output.unlock();
             {std::lock_guard<std::mutex>g(stateMutex);if(active==s)active=nullptr;}
@@ -2473,10 +2712,22 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\nuciok"<<std::endl;}
       else if(cmd=="isready"){std::lock_guard<std::mutex> output(e.outputMutex);std::cout<<"readyok"<<std::endl;}
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
-        if(k=="mode"){if(val=="1997"||val=="Unrestricted"||val=="Deterministic")e.opt.mode=val;}
+        if(k=="mode"){
+            if(val=="1997"||val=="Unrestricted"||val=="Deterministic") {
+                if (e.opt.matchController && e.opt.mode!=val) e.resetMatchSettings();
+                e.opt.mode=val;
+            }
+        }
+        else if(k=="historical match") {
+            const bool enabled=lower(val)=="true";
+            if (enabled!=e.opt.matchController) e.resetMatchSettings();
+            e.opt.matchController=enabled;
+        }
+        else if(k=="match clock rate") e.opt.matchClockRate=std::clamp(std::stoi(val),0,100000000);
+        else if(k=="ponder") e.opt.offerPonder=lower(val)=="true";
         else if(k=="cluster simulation") {
             if (val=="Off") e.opt.cluster.policy=sp::Policy::Off;
             else if (val=="Deterministic") e.opt.cluster.policy=sp::Policy::Deterministic;
@@ -2500,7 +2751,10 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
         else if(k=="chip repetition lookahead")e.opt.chip.repetitionLookahead=lower(val)=="true";else if(k=="chip square arbitration")e.opt.chip.squareArbitration=lower(val)=="true";else if(k=="chip opponent hung extension")e.opt.chip.extendOpponentHung=lower(val)=="true";else if(k=="chip mating checks")e.opt.chip.matingChecks=std::clamp(std::stoi(val),0,4);else if(k=="chip singular checks")e.opt.chip.singularChecks=std::clamp(std::stoi(val),0,4);
         else if(k=="pawn value")e.opt.eval.pawn=std::stoi(val);else if(k=="knight value")e.opt.eval.knight=std::stoi(val);else if(k=="bishop value")e.opt.eval.bishop=std::stoi(val);else if(k=="rook value")e.opt.eval.rook=std::stoi(val);else if(k=="queen value")e.opt.eval.queen=std::stoi(val);else if(k=="bishop pair")e.opt.eval.bishopPair=std::stoi(val);else if(k=="doubled pawn")e.opt.eval.doubledPawn=std::stoi(val);else if(k=="isolated pawn")e.opt.eval.isolatedPawn=std::stoi(val);else if(k=="passed pawn")e.opt.eval.passedPawn=std::stoi(val);else if(k=="pawn advance")e.opt.eval.pawnAdvance=std::stoi(val);else if(k=="passed advance")e.opt.eval.passedAdvance=std::stoi(val);else if(k=="backward pawn")e.opt.eval.backwardPawn=std::stoi(val);else if(k=="pawn majority")e.opt.eval.pawnMajority=std::stoi(val);else if(k=="historical extensions")e.opt.historicalExtensions=lower(val)=="true";else if(k=="chip root alternatives")e.opt.chip.rootAlternatives=std::clamp(std::stoi(val),0,3);else if(k=="chip job nodes")e.opt.chip.jobNodes=std::clamp(std::stoi(val),0,1000000);else if(k=="reconstructed host")e.opt.reconstructedHost=lower(val)=="true";else if(k=="host no progress")e.opt.hostNoProgress=lower(val)=="true";else if(k=="experimental asic")e.opt.asicEmulator=lower(val)=="true";else if(k=="asic attack plies")e.opt.asicAttackPlies=std::clamp(std::stoi(val),0,2);else if(k=="chip evaluation")e.opt.chipEvaluation=lower(val)=="true";else if(k=="chip fast window")e.opt.chipFastWindow=std::clamp(std::stoi(val),0,400);else if(k=="root evaluation generator")e.opt.rootEvaluation=lower(val)=="true";else if(k=="deep blue rook files")e.opt.eval.deepBlueRookFiles=lower(val)=="true";else if(k=="rook open file")e.opt.eval.rookOpen=std::stoi(val);else if(k=="rook seventh")e.opt.eval.rookSeventh=std::stoi(val);else if(k=="semi open rook")e.opt.eval.semiOpenRook=std::stoi(val);else if(k=="king shelter")e.opt.eval.kingShelter=std::stoi(val);else if(k=="king attack")e.opt.eval.kingAttack=std::stoi(val);else if(k=="pinned piece")e.opt.eval.pinnedPiece=std::stoi(val);else if(k=="central control")e.opt.eval.centralControl=std::stoi(val);else if(k=="tempo")e.opt.eval.tempo=std::stoi(val);else if(k=="outpost")e.opt.eval.outpost=std::stoi(val);else if(k=="mobility")e.opt.eval.mobility=std::stoi(val);
       }
-      else if(cmd=="ucinewgame"){e.stop();}
+      else if(cmd=="ucinewgame"){e.newGame(e.historicalMatch());}
+      else if(cmd=="matchcommit"){e.commitPosition();}
+      else if(cmd=="matchclock"){e.matchClockInput(in);}
+      else if(cmd=="matchstate"){e.matchStatus();}
       else if(cmd=="position"){e.setPosition(line.substr(9));}
       else if(cmd=="go"){e.go(line.substr(3));}
       else if(cmd=="eval"||cmd=="evallegacy"||cmd=="evalconfig")e.evaluationDiagnostic(cmd,in);
