@@ -206,6 +206,11 @@ public:
             set(JointSignature,0,i,(majorMinor(white)-majorMinor(black))*p.mobility);
             set(Development,0,i,((i%16)-(i/16))*p.mobility*(rootPhase+8)/32);
         }
+        updateChecksum();
+    }
+
+    void updateChecksum() {
+        checksum = 14695981039346656037ULL;
         for (uint32_t word : reg) checksum = (checksum ^ word)*1099511628211ULL;
         for (uint32_t word : ram) checksum = (checksum ^ word)*1099511628211ULL;
         for (const auto& value : scales)
@@ -214,9 +219,38 @@ public:
         checksum = (checksum ^ uint32_t(weights.deepBlueRookFiles))*1099511628211ULL;
     }
 
+    bool writeRegister(const std::string& name, int bank, uint32_t value) {
+        for (int id=0; id<RegisterCount; ++id) {
+            const auto& family=registers[id];
+            if (family.name!=name) continue;
+            if (bank<0 || bank>=family.banks || value>mask(family.bits)) return false;
+            reg[registerOffset[id]+bank]=value;
+            updateChecksum();
+            return true;
+        }
+        return false;
+    }
+
+    bool writeTable(const std::string& name, int bank, int address, uint32_t value) {
+        for (int id=0; id<TableCount; ++id) {
+            const auto& family=tables[id];
+            if (family.name!=name) continue;
+            if (bank<0 || bank>=family.banks || address<0 || address>=family.entries
+                || value>mask(family.bits)) return false;
+            ram[tableOffset[id]+bank*family.entries+address]=value;
+            updateChecksum();
+            return true;
+        }
+        return false;
+    }
+
     int read(Register family, int bank=0) const { return signedValue(reg[registerOffset[family]+bank],registers[family].bits); }
     int read(Table family, int bank, int address) const {
-        return signedValue(ram[tableOffset[family]+bank*tables[family].entries+address],tables[family].bits);
+        const int bits=tables[family].bits;
+        const int value=signedValue(ram[tableOffset[family]+bank*tables[family].entries+address],bits);
+        // These families have unpublished packed output fields. The scalar
+        // software model keeps the raw word and limits its adder contribution.
+        return bits==32?std::clamp(value,-32768,32767):value;
     }
     int tempo(int side) const { return int(reg[registerOffset[Tempo]+side]); }
     int placement(int side, int type, int square) const {
@@ -726,9 +760,9 @@ static Breakdown full(const Board& board, const Image& image, const Pieces& piec
     return delta;
 }
 
-static int score(const Board& leaf, const Image& image) {
+inline int score(const Board& leaf, const Image& image) {
     const Pieces pieces(leaf);
-    return scoreCp(full(leaf,image,pieces,fast(leaf,image,pieces)).total*leaf.side);
+    return full(leaf,image,pieces,fast(leaf,image,pieces)).total*leaf.side;
 }
 
 } // namespace chip_eval

@@ -16,6 +16,10 @@ The new opening code reproduced the frozen book-off move, score, PV and software
 
 On 227 paired IBM static evaluations, the mean absolute difference under the White score convention went from 41.99 to 40.56 printed points. On the separate 260-position book-off move replay at depth 3, the reconstructed profile matched 90 moves versus 97 for the default profile. Both cohorts used full game histories. The new evaluator is opt-in. [Milestone 3 results and scope](MILESTONE-3.md) · [Static score report](data/milestone-3-evaluation.json.gz) · [Move replay](data/milestone-3-chip-replay.json.gz)
 
+## Milestone 4 standalone ASIC
+
+The standalone chip completed 29 of 36 commands on the two published Junior positions at its 50,000-visit cap. Seven commands stopped at the cap and returned no bound. Book-off integrated replay at depth 3 reached 91/260 with the experimental ASIC and Milestone 3 evaluation, versus 90/260 with that evaluation and the preceding chip loop. The default recorded 97/260. The benchmark retains the underpromotion scoring discrepancy and the attacking-mask bound disagreement. [Milestone 4 validation](MILESTONE-4.md)
+
 ## Builds and matched samples
 
 The independent milestone reports are in `cmake-reference/milestone-{1..8}.json`. Each samples every 16th recorded turn, with 4 MiB hash, deterministic mode, up to 500,000 visits, and depths 1–3. The rematch sample was 9/19 at depth 3 in all builds. The evaluation-image stage changed the Deep Blue I sample from 7/21 to 6/21. That shallow workload does not exercise the host credit or parallel dispatcher at depth.

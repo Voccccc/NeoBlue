@@ -164,4 +164,9 @@ struct ThreePieceEndgames {
     ThreePieceTable pawn{ThreePieceTable::Man::Pawn, &queen, &rook};
 };
 
+inline const ThreePieceEndgames& threePieceTables() {
+    static const ThreePieceEndgames tables;
+    return tables;
+}
+
 } // namespace nb

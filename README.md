@@ -92,6 +92,18 @@ evallegacy
 
 `evalconfig` dumps the 54 logical registers, 8,096 table words, generator inputs, and leaf material scaling. `eval` reports the two stages and the full component breakdown, with optional moves applied under the same root configuration. These diagnostic commands are available independently of the evaluator selected for search. [Milestone 3 formats, evidence, and comparisons](MILESTONE-3.md)
 
+## Standalone chess ASIC
+
+The CMake build also produces `neoblue-asic.exe` on Windows or `neoblue-asic` on Linux. It accepts individual threshold commands on stdin and emits a bound, a cutoff witness when available, or a termination reason. It can load position histories, generate moves by chip mode, and read or write the logical evaluation configuration.
+
+```text
+position startpos moves e2e4 e7e5
+probe depth 4 threshold 0 nodes 50000
+quit
+```
+
+In the UCI engine, select `Experimental ASIC=true` to use the standalone core for chip jobs. `Chip Evaluation` controls the host evaluator separately. `Chip Fast Window` and `ASIC Attack Plies` enable the reconstructed filters. [Protocol, hardware evidence, and validation](MILESTONE-4.md)
+
 ## Draws and endgames
 
 `Historical Draws` enables secondary scores for draws and a search for a legal move that can claim repetition. Supply the move history to enable that claim. The repetition hash accounts for an en passant square only when a legal capture exists.
