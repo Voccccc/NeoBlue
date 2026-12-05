@@ -55,3 +55,7 @@ The estimator uses the remaining clock and moves-to-control from the previous IB
 These errors compare the full normal targets before crediting ponder time. They do not establish IBM's exact reserve algorithm, simulate the panic alarm, or measure playing strength. The raw and cleaned extractors each verified the 260 move markers. [Archive manifest and calibration inputs](data/ibm-1997-archive.json)
 
 Windows CTest passed all nine checks. The Linux build was not exercised.
+
+## Milestone 6 virtual cluster
+
+The paired search benchmark holds the book, host and ASIC algorithms fixed and times serial execution, timing instrumentation and full virtual scheduling separately. The two published search positions exercise the deterministic and seeded asynchronous policies. Both policies reproduced their own event summaries on repeat. At Game 2 iteration 6, modeled elapsed time decreased from 382 ms to 280 ms with the same completed PV, while this PC took 12.22 s to run the cluster model versus 7.07 s for the serial engine. Game 5 reached the physical-visit cap during iteration 6 even in the extended eight-million-visit sample. Cluster-off replay matched the frozen Milestone 5 results in all 260 positions. [Milestone 6 validation and reproduction](MILESTONE-6.md) · [Benchmark data](data/milestone-6-cluster.json.gz)

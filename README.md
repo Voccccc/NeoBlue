@@ -133,3 +133,7 @@ To install in a UCI GUI, add `neoblue.exe` (Windows) or the `build/neoblue` exec
 ## Scope and validation status
 
 This is a usable engine and an executable historical model, but not a claim of exact 1997 source reconstruction. See [`docs/fidelity.md`](docs/fidelity.md) for verified vs inferred features, [`docs/research.md`](docs/research.md) for primary references, and [`docs/benchmarks.md`](docs/benchmarks.md) for measured validation. Perft verifies move legality. Match replay tests game-record legality and samples choices. Independent period-engine tournaments and exact historical search-trace comparison require software, hardware and match log material that was not available in this workspace; no Elo or exact-move-reproduction claim is made.
+
+### Virtual RS/6000 SP cluster
+
+Set **Cluster Simulation** to **Deterministic** or **Async** to enable Milestone 6. One search thread models 30 SP nodes and 480 logical ASIC lanes. **Cluster Telemetry** exposes every node and lane. **Cluster Budget ms** sets an optional simulated time limit independently of the computer's speed. **Off** preserves unrestricted execution and the previous default. [Setup, timing assumptions and benchmarks](MILESTONE-6.md)
