@@ -4,7 +4,7 @@
 
 | Feature | Evidence classification | Implementation status |
 |---|---|---|
-| Curated, override and statistical opening layers | Verified | Reconstructed with an independent seed and importer. Original book and parameters unavailable. |
+| Curated, override and statistical opening layers | Verified | Reconstructed with an independent seed and importer. Statistical offsets apply once at the current root. Imported files include corpus checksums and reject games labeled Deep Blue, Deep Thought or NeoBlue. Original book and parameters unavailable. |
 | Root-only evaluation generator and runtime material scaling | Verified | Baseline missing root context; leaf phase is an approximation. |
 | Null-window ASIC, limited depth, host score recovery | Verified | Reconstructed as software probes and serial bisection. Match chip state and cycle behavior are open. |
 | 32-ply hardware repetition, special generation and check modes | Verified | Some reconstructed. Generic legal-claim replacement, cap and square-map tie order remain speculative. |

@@ -622,7 +622,7 @@ struct CreditEntry { uint64_t key=0; int credit=0; };
 
 class Searcher {
 public:
-    Options opt; Shared* shared;const BookData* book=nullptr;std::vector<TTEntry> tt; uint16_t age=0;
+    Options opt; Shared* shared;std::vector<TTEntry> tt; uint16_t age=0;
     RookFileTable rookFiles;
     std::array<std::array<uint32_t,2>,MAX_PLY> killers{};
     std::array<std::array<int,128>,128> history{};
@@ -635,7 +635,7 @@ public:
     uint64_t localNodes = 0;
     std::vector<Move> pv[MAX_PLY];
     unsigned clockPoll = 0;
-    explicit Searcher(const Options& o,Shared* sh,const BookData* bk=nullptr):opt(o),shared(sh),book(bk),rookFiles(o.eval){size_t n=std::max<size_t>(1024,size_t(std::max(1,o.hashMB))*1024*1024/sizeof(TTEntry));tt.resize(n);}
+    explicit Searcher(const Options& o,Shared* sh):opt(o),shared(sh),rookFiles(o.eval){size_t n=std::max<size_t>(1024,size_t(std::max(1,o.hashMB))*1024*1024/sizeof(TTEntry));tt.resize(n);}
     bool shouldStop() {
         if (shared->stop.load(std::memory_order_relaxed)) return true;
         uint64_t nodes = shared->nodes.load(std::memory_order_relaxed);
@@ -1125,11 +1125,8 @@ public:
             if (killers[ply][1] == pack(move)) return 79000;
             return history[move.from][move.to];
         };
-        auto order = [&](Move move) {
-            return scoreMove(move) + (book && !chipSplit ? book->bonus(b, move) * 64 : 0);
-        };
         std::stable_sort(moves.begin(), moves.end(), [&](Move a, Move c) {
-            return order(a) > order(c);
+            return scoreMove(a) > scoreMove(c);
         });
 
         bool singular = false;
@@ -1161,13 +1158,12 @@ public:
             auto& saved = creditTable[creditKey % creditTable.size()];
             int known = opt.historicalExtensions && !excluded && !chipSplit && saved.key == creditKey ? saved.credit : 0;
             if (known) shared->envelopeHits.fetch_add(1, std::memory_order_relaxed);
-            int bonus = book && !chipSplit ? scoreCp(book->bonus(b, move)) : 0;
             auto undo = b.make(move);
             bool givesCheck = b.inCheck(b.side);
             auto searchChild = [&](int childBeta, int credit) {
-                return -search(b, childDepth, -childBeta + bonus, -alpha + bonus, ply + 1,
+                return -search(b, childDepth, -childBeta, -alpha, ply + 1,
                                extBudget - extension, move, 0, hisCredit, std::min(31, myCredit + credit),
-                               givesCheck || victim || move.promo) + bonus;
+                               givesCheck || victim || move.promo);
             };
             int value = searchChild(bestMove ? alpha + 1 : beta, known);
             if (bestMove && value > alpha && value < beta && !shared->stop.load(std::memory_order_relaxed))
@@ -1301,11 +1297,18 @@ struct Engine {
         const BookData* searchBook=bookData();
         worker=std::thread([this,root,s,maxd,sh,searchmoves,searchBook](){
             Board b=root;Options workerOpt=opt;int threadCount=opt.mode=="Deterministic"?1:std::max(1,opt.threads);workerOpt.hashMB=std::max(1,opt.hashMB/threadCount);
-            Searcher se(workerOpt,s,searchBook);std::vector<std::unique_ptr<Searcher>> extra;for(int i=1;i<threadCount;++i)extra.emplace_back(new Searcher(workerOpt,s,searchBook));
+            Searcher se(workerOpt,s);std::vector<std::unique_ptr<Searcher>> extra;for(int i=1;i<threadCount;++i)extra.emplace_back(new Searcher(workerOpt,s));
             Move best{};std::vector<Move> bestPv;auto start=Clock::now();
             std::vector<Move> rootMoves;b.legal(rootMoves);if(!searchmoves.empty())rootMoves.erase(std::remove_if(rootMoves.begin(),rootMoves.end(),[&](Move m){return std::find(searchmoves.begin(),searchmoves.end(),moveUci(m))==searchmoves.end();}),rootMoves.end());if(rootMoves.empty()){std::cout<<"bestmove 0000\n";std::lock_guard<std::mutex>g(stateMutex);if(active==s)active=nullptr;return;}
             const uint64_t rootKey = root.hash();
             const uint64_t rootRepetition = b.repetitionHash();
+            if (opt.diagnostics && searchBook) {
+                for (Move move : rootMoves) {
+                    const int bonus = searchBook->bonus(root, move);
+                    if (bonus) std::cout << "info string book_offset move=" << moveUci(move)
+                                         << " cp=" << bonus << std::endl;
+                }
+            }
             int previousScore = -INF;
             for (int d = 1; d <= maxd && !se.shouldStop(); ++d) {
                 ++se.age;

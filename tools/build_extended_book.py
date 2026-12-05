@@ -21,6 +21,7 @@ except ImportError:
 
 LAST_PREMATCH_DAY = dt.date(1997, 5, 2)
 RESULTS = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}
+REFERENCE_PLAYER = re.compile(r"\b(?:deep[\s-]*(?:blue|thought)|neoblue)\b", re.IGNORECASE)
 
 
 def latest_possible_date(raw):
@@ -111,13 +112,22 @@ def build(args):
     stats = defaultdict(Evidence)
     seen = set()
     counts = Counter()
+    sources = []
     for name in args.pgn:
+        with Path(name).open("rb") as raw:
+            digest = hashlib.sha256()
+            for block in iter(lambda: raw.read(1024 * 1024), b""):
+                digest.update(block)
+        sources.append((Path(name).name, digest.hexdigest()))
         with Path(name).open(encoding="utf-8-sig", errors="replace") as stream:
             while (game := chess.pgn.read_game(stream)) is not None:
                 headers = game.headers
                 date = latest_possible_date(headers.get("Date", ""))
                 if date is None or date > args.as_of:
                     counts["date"] += 1
+                    continue
+                if any(REFERENCE_PLAYER.search(headers.get(color, "")) for color in ("White", "Black")):
+                    counts["reference"] += 1
                     continue
                 white = rating(headers, "WhiteElo")
                 black = rating(headers, "BlackElo")
@@ -157,6 +167,8 @@ def build(args):
     with output.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write("# NeoBlue extended book. Bonuses are clean-room estimates in centipawns.\n")
         stream.write(f"# Latest allowed game date {args.as_of}; accepted games {counts['accepted']}.\n")
+        for name, checksum in sorted(sources):
+            stream.write(f"# source sha256={checksum} file={name!r}\n")
         for (fen, move), row in sorted(stats.items()):
             bonus = row.bonus(totals[fen])
             direct = bonus >= 45 and row.played >= 50 and row.played >= played_totals[fen] * .65
@@ -190,6 +202,7 @@ def main():
     counts, records = build(args)
     print(f"accepted_games={counts['accepted']} rejected_dates={counts['date']} "
           f"rejected_ratings={counts['rating']} rejected_invalid={counts['invalid']} "
+          f"rejected_reference={counts['reference']} "
           f"duplicate_games={counts['duplicates']} position_move_records={records} output={args.output}")
 
 

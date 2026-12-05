@@ -24,3 +24,5 @@ The target is the May 1997 system. The Git tag `historical-audit-baseline` recor
 | Calibration | Book-off exact-move agreement at depth 3 is a shallow check. The current two trace anchors miss the first historical iteration under legacy visit caps. No independent fit/calibration split, sensitivity report, hardware-equivalent work units, or validated timing distribution exists. |
 
 The audit found no neural evaluator or modern null-move pruning in the source. It found several generic and speculative shortcuts whose presence is not evidence that IBM used them. See the [fidelity register](FIDELITY.md) for classifications and the [milestones](ROADMAP.md) for acceptance criteria.
+
+The archive search also located an [IBM raw game 2 capture](https://web.archive.org/web/20080418224511/http://www.research.ibm.com/deepblue/watch/html/game2.log) and [cleaned game 2 capture](https://web.archive.org/web/20080625115940/http://www.research.ibm.com/deepblue/watch/html/game2clean.log) as archival leads. Their contents could not be recovered through the available interfaces. They are not used as fixtures.
