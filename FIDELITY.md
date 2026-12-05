@@ -1,0 +1,16 @@
+# Fidelity register
+
+**Verified** denotes a behavior or configuration explicitly described by a primary source. **Reconstructed** denotes a clean-room implementation based on published behavior, with differences stated. **Speculative** denotes an unsupported numeric setting or mechanism kept visible as an approximation.
+
+| Feature | Evidence classification | Implementation status |
+|---|---|---|
+| Curated, override and statistical opening layers | Verified | Reconstructed with an independent seed and importer. Original book and parameters unavailable. |
+| Root-only evaluation generator and runtime material scaling | Verified | Baseline missing root context; leaf phase is an approximation. |
+| Null-window ASIC, limited depth, host score recovery | Verified | Reconstructed as software probes and serial bisection. Match chip state and cycle behavior are open. |
+| 32-ply hardware repetition, special generation and check modes | Verified | Some reconstructed. Generic legal-claim replacement, cap and square-map tie order remain speculative. |
+| Delayed extensions and dual credit | Verified | Reconstructed in part. Credit thresholds, influence proxy and reuse policy are speculative. |
+| 30 SP nodes, 480 ASICs and central control | Verified | Existing CPU root parallelism is a software approximation. |
+| Match reserve, fail-state panic and score drop | Verified in outline | Reserve size and polling details speculative. UCI pondering is a separate protocol behavior. |
+| Original feature weights, repertoire choices and full clock trace | Unrecovered | No historical settings inferred from exact-move agreement. |
+
+[Evidence and audit](RESEARCH.md) · [Detailed implementation notes](docs/fidelity.md)
