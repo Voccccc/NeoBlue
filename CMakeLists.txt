@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.16)
+project(neoblue VERSION 0.1 LANGUAGES CXX)
+
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/data)
+configure_file(data/period-repertoire.book ${CMAKE_BINARY_DIR}/data/period-repertoire.book COPYONLY)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_executable(neoblue src/main.cpp)
+if(MSVC)
+  target_compile_options(neoblue PRIVATE /O2 /W4)
+else()
+  target_compile_options(neoblue PRIVATE -O3 -Wall -Wextra -Wpedantic)
+endif()
+find_package(Threads REQUIRED)
+target_link_libraries(neoblue PRIVATE Threads::Threads)
+
+enable_testing()
+add_test(NAME perft COMMAND neoblue --perft-suite)
+add_test(NAME search COMMAND neoblue --search-suite)
+add_test(NAME rook_files COMMAND neoblue --rook-file-suite)
+add_test(NAME search_control COMMAND neoblue --search-control-suite)
+add_test(NAME draw_endgame COMMAND neoblue --draw-endgame-suite)
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME uci_protocol COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/uci_smoke.py $<TARGET_FILE:neoblue>)
+  add_test(NAME deterministic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/determinism.py $<TARGET_FILE:neoblue>)
+  add_test(NAME opening_import COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/opening_import.py)
+  add_test(NAME accuracy_benchmark COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/accuracy_benchmark.py $<TARGET_FILE:neoblue>
+    --reference-games --stride 260 --depths 1 2 --score-depth 2 --book-through 2 --nodes 15000 --trace-nodes 20000
+    --jobs 2 --require-behavior-checks)
+  set_tests_properties(opening_import accuracy_benchmark PROPERTIES SKIP_RETURN_CODE 77)
+endif()

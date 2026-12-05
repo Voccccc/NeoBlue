@@ -1,0 +1,52 @@
+[Event "Madrid exhibition"]
+[Site "Madrid, Spain"]
+[Date "1997.10.07"]
+[Round "1"]
+[White "Deep Blue Jr."]
+[Black "Francisco Vallejo Pons"]
+[Result "0-1"]
+[TimeControl "1800"]
+[Source "https://elpais.com/diario/1997/10/08/deportes/876261607_850215.html"]
+
+1. e4 e6 2. d4 d5 3. e5 c5 4. Nf3 Nc6 5. Bb5 Bd7 6. Bxc6 bxc6
+7. c3 Qb6 8. O-O Ne7 9. dxc5 Qxc5 10. b4 Qb5 11. a4 Qb8 12. Na3 Ng6
+13. Qd4 Be7 14. Re1 O-O 15. Bd2 Qc7 16. Qe3 f6 17. Nc2 fxe5
+18. Nxe5 Nxe5 19. Qxe5 Qxe5 20. Rxe5 Bf6 21. Ree1 a5 22. Ra3 Ra6
+23. Be3 Rfa8 24. Rea1 axb4 25. Nxb4 Rxa5 26. Bb6 c5 27. Bxa5 Rxa5
+28. Nd3 c4 29. Nb2 e5 30. Re1 Bf5 31. Ra2 Ra6 32. a5 Bc2 33. Ra3 Bb3
+34. Nd1 d4 35. h3 h6 36. Ra1 Kh7 37. Kf1 Kg6 38. g4 Kg5 39. f3 Kg6
+40. Kg1 Kh7 41. Kg2 Kg6 42. Kh1 Kh7 43. Kg1 Kg6 44. Kh1 dxc3
+45. Nf2 c2 46. Ne4 0-1
+
+[Event "1997 exhibition"]
+[Site "USA"]
+[Date "1997.??.??"]
+[Round "?"]
+[White "Andrew Soltis"]
+[Black "Deep Blue Jr."]
+[Result "1-0"]
+[TimeControl "1500"]
+[Source "https://www.chesscomputeruk.com/SS_71.pdf#page=7"]
+
+1. e4 c5 2. Nc3 Nc6 3. Nge2 Nf6 4. d4 cxd4 5. Nxd4 d6 6. Bc4 e6
+7. Bb3 Be7 8. Be3 O-O 9. Qe2 e5 10. Nf3 Na5 11. O-O-O Nxb3+
+12. axb3 Bd7 13. Bg5 Ne8 14. h4 Rc8 15. Nd5 f6 16. Bd2 f5
+17. Ng5 h6 18. Qh5 Rc6 19. Qg6 hxg5 20. hxg5 Ra6 21. Kb1 Nf6
+22. gxf6 Rxf6 23. Nxf6+ Bxf6 24. exf5 Bc6 25. Rh6 Be8
+26. Qg4 g6 27. Rdh1 Qc8 28. Qh3 Kf8 29. Rh8+ Ke7 30. Rh7+ Bf7
+31. fxg6 Qxh3 32. Rxf7+ Ke6 33. Rxh3 1-0
+
+[Event "San Jose exhibition"]
+[Site "San Jose, USA"]
+[Date "1997.03.??"]
+[Round "?"]
+[White "Art Wang"]
+[Black "Deep Blue Jr."]
+[Result "1/2-1/2"]
+[Source "https://theweekinchess.com/html/twic133.html#10"]
+
+1. f4 Nf6 2. Nf3 d5 3. e3 e6 4. d4 c5 5. c3 Bd7 6. Bd3 Nc6
+7. Nbd2 Rc8 8. O-O Bd6 9. Ne5 O-O 10. Rf3 Qb6 11. Kh1 Qa5
+12. Rh3 g6 13. Qe1 Qc7 14. Qh4 Nh5 15. g4 Be7 16. g5 Nxe5
+17. dxe5 h6 18. Qg4 hxg5 19. Rxh5 c4 20. Bc2 d4 21. exd4 gxh5
+22. Qxh5 f5 23. Qg6+ Kh8 24. Qh6+ 1/2-1/2

@@ -1,0 +1,21 @@
+[Event "World Computer Chess Championship"]
+[Site "Chinese University HKG"]
+[Date "1995.05.25"]
+[Round "1"]
+[White "Deep Blue"]
+[Black "Star Socrates"]
+[Result "1-0"]
+[Source "https://chesscomputeruk.com/Computer_Chess_Reports_Vol5_No2_-pgs_1-36-.pdf"]
+
+1. d4 Nf6 2. Nf3 d5 3. e3 e6 4. Bd3 Nc6 5. Nbd2 Bd6 6. e4 e5 7. O-O O-O 8. exd5 Nxd4 9. c4 Bg4 10. Re1 Nd7 11. h3 Bh5 12. g4 Bg6 13. Bxg6 fxg6 14. Kg2 Kh8 15. Nxd4 exd4 16. Ne4 Ne5 17. Bg5 Qd7 18. f4 Nxc4 19. Qxd4 Nb6 20. Nxd6 Qxd6 21. Re5 Rae8 22. Rae1 Rxe5 23. Rxe5 Nc8 24. Re6 Qd7 25. Kh2 Kg8 26. Qe5 Qa4 27. Qxc7 Qxa2 28. Qe5 Qa4 29. d6 Qc2+ 30. Kg3 Qd1 31. Kh4 Qd2 32. f5 Qf2+ 33. Qg3 Qd4 34. Qe3 Qd5 35. Qd2 Qxd2 36. Bxd2 Nb6 37. fxg6 hxg6 38. Kg5 Rd8 39. Bc3 Rd7 40. Kxg6 Kf8 41. Bd4 Nd5 42. Kf5 b6 43. h4 Nb4 44. h5 Nc6 45. Be3 Nd8 46. h6 Rf7+ 47. Ke4 g5 48. Rg6 Rh7 49. Bxg5 Nb7 50. Kd5 Kf7 51. Rf6+ 1-0
+
+[Event "World Computer Chess Championship"]
+[Site "Chinese University HKG"]
+[Date "1995.05.29"]
+[Round "5"]
+[White "Deep Blue"]
+[Black "Fritz"]
+[Result "0-1"]
+[Source "https://chesscomputeruk.com/Computer_Chess_Reports_Vol5_No2_-pgs_1-36-.pdf"]
+
+1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 e5 6. Ndb5 d6 7. Bg5 a6 8. Na3 b5 9. Bxf6 gxf6 10. Nd5 f5 11. Bd3 Be6 12. Qh5 f4 13. O-O Rg8 14. Kh1 Rg6 15. Qd1 Rc8 16. c4 Qh4 17. g3 Qh3 18. Qd2 f3 19. Rg1 Rh6 20. Qxh6 Qxh6 21. cxb5 Bxd5 22. exd5 Nb4 23. Bf5 Rc5 24. bxa6 Nxa6 25. Nc2 Qd2 26. Ne1 Rxd5 27. Nxf3 Qxf2 28. Be4 Ra5 29. Rg2 Qe3 30. Re1 Qh6 31. Bc6+ Kd8 32. a3 f5 33. Rc2 Rc5 34. Rxc5 Nxc5 35. Rf1 Be7 36. a4 f4 37. gxf4 Qxf4 38. Rg1 Nxa4 39. b4 Qxb4 0-1

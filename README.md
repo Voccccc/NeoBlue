@@ -1,0 +1,92 @@
+# NeoBlue
+
+NeoBlue is a clean-room, standalone UCI chess engine and research reconstruction of the **1997** IBM Deep Blue match system. It is not IBM source code, does not contain Deep Blue's original book or tablebase files, and is not a reproduction of its proprietary ASIC netlist. It makes the documented software/hardware search split explicit and labels approximations in [`docs/fidelity.md`](docs/fidelity.md).
+
+## Build
+
+### Windows (CMake + MinGW-w64)
+
+```powershell
+cmake -S . -B cmake-build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build cmake-build --config Release
+ctest --test-dir cmake-build --output-on-failure
+```
+
+The checked-in-workspace executable is `neoblue.exe` (built with the available C++17 compiler). To use Microsoft's compiler, run CMake from a Visual Studio Developer PowerShell and omit `-G "MinGW Makefiles"`.
+
+### Linux
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+The source uses C++17 and the standard library only; CMake links the platform thread library. A Linux binary cannot be cross-compiled in the Windows workspace and is therefore not included.
+
+## UCI use
+
+```text
+uci
+isready
+position startpos
+go movetime 3000
+stop
+quit
+```
+
+Also supported: FEN positions with move lists, `wtime`/`btime` and increments, `movestogo`, `depth`, `mate`, `nodes`, `searchmoves`, `infinite`, `ponder`/`ponderhit`, asynchronous `stop`, `perft`, PV/score/node/NPS reporting, hash and thread options, and evaluation tuning. The `Threads` option performs root-split parallel search; deterministic mode forces one thread. Hash storage is search-local in this first release (it is retained between iterative-deepening iterations, not between separate `go` calls).
+
+### Modes
+
+* **1997** — dual-credit/delayed-extension software search above a modeled four-ply accelerator tail with minimum-window probes. UCI clock searches use the 40-move and 60-move period boundaries and switch to panic time when the root search is unresolved or its score drops. The default ten-ply bound applies to searches without a match clock. A CPU node is not counted as an ASIC position.
+* **Unrestricted** — the same period-inspired search family and accelerator tail at the configured modern depth, node/time budget and root-split thread count. It intentionally adds no NNUE, neural evaluation, modern LMR/LMP, or Stockfish-derived search.
+* **Deterministic** — same algorithm family, one thread, fixed ordering/tie breaks and a fixed node budget (default 300,000). Set `Deterministic Nodes` or use `go nodes N`; diagnostic lines are enabled with `Diagnostics`.
+
+Options can be set using normal UCI `setoption name ... value ...` syntax. `Throughput Limit` is a **software-node-per-second cap**, not an ASIC emulation rate. Diagnostics distinguish host search nodes, chip-tail search nodes and their quiescence nodes; none is an estimate of historical hardware positions/s.
+
+## Opening book
+
+`OwnBook` is enabled by default. NeoBlue ships `data/period-repertoire.book`, a small **clean-room period-style seed**, not IBM's/Joel Benjamin's proprietary repertoire and not a copy of the match games. It contains general French, Sicilian, Caro-Kann, Scotch, Queen's Gambit, Nimzo-Indian, King's Indian and English lines. The documented 1997 repertoire was about 4,000 positions; this seed is intentionally much smaller.
+
+`BookFile` accepts a combined repertoire (comments start with `#`). Set `Extended Book File` and `Book Override File` to load them separately.
+
+```text
+LINE || <weight> || <uci move sequence from the initial position>
+<canonical six-field FEN> || <legal-uci-move> [weight]
+EXT || <canonical six-field FEN> || <legal-uci-move> || <bonus-cp> [ || auto or search]
+```
+
+`Book Override File` takes priority over the weighted `BookFile` repertoire. The extended book supplies search-window offsets capped at ±50 cp. Strong entries marked `auto` can be played immediately when they are well ahead of the legal alternatives. `search` entries only change the search score. Existing four-field `EXT` records retain their previous autoplay eligibility.
+
+To build the extended book from independent historical games, use Python 3.10 or newer with `python-chess` installed.
+
+```sh
+python tools/build_extended_book.py -o data/user-extended.book "games/*.pgn"
+```
+
+Point `Extended Book File` at the generated file. The importer accepts games dated through May 2, 1997, deduplicates copies and gives commentary variations less weight than played moves. Use `--min-elo 0` for a corpus with missing Elo tags and `--mainline-only` to skip variations. The bundled repertoire supplies direct moves. Extended-book coverage depends on the PGNs supplied.
+
+## Draws and endgames
+
+`Historical Draws` enables secondary scores for draws and a search for a legal move that can claim repetition. Supply the move history to enable that claim. The repetition hash accounts for an en passant square only when a legal capture exists.
+
+`Three Piece Endgames` enables built-in king-and-pawn, king-and-rook, and king-and-queen tables against a bare king. The engine solves those tables at startup. It reports probe hits through UCI `tbhits` and uses distance to mate or to winning pawn conversion to choose progress.
+
+## Tests and GUI installation
+
+Run `python tests/accuracy_benchmark.py ./neoblue.exe --output cmake-build/accuracy-baseline.json` for the historical accuracy benchmark. It reports move agreement, book coverage, matched search iterations, and independent chess behavior separately. Add `--reference-games` for the Deep Blue Jr. exhibitions, 1996 match, and 1995 prototype comparisons. [Benchmark guide](docs/accuracy.md)
+
+`ctest` runs perft, search regressions, UCI (including the bundled and custom book paths), threaded/interruptible search, and determinism checks. `data/kasparov-deep-blue-1997.pgn` is a separate match-record fixture; `tests/match_replay.py` replays all six games with python-chess, asks NeoBlue for a move at each selected historical position with the book disabled, and reports legality and move agreement. Agreement is diagnostic, not a pass criterion: Deep Blue's historic move is not assumed to be the only correct move. `python-chess` is optional (`python -m pip install python-chess`). With it installed, run `python tests/deep_blue_traces.py ./cmake-build/neoblue.exe` to report fixed-budget host and chip depths on the two published Deep Blue Jr. positions.
+
+`Chip Square Arbitration` enables the two-stage chip move order. `Chip Mating Checks` and `Chip Singular Checks` set separate per-side, per-line quiet-check budgets. Each defaults to one and accepts zero to disable that class. The trace script exposes corresponding flags for comparing the settings.
+
+`Deep Blue Rook Files` enables the rook-file table, including pawn levers and file pressure near the king. Disable it or pass `--legacy-rook-files` to the trace script to compare with the previous flat file bonuses. Supplying the move history lets NeoBlue use known castling directions in the rook-file score.
+
+`Historical Extensions` enables the chip-root offset tests and the additional host credit rules. `Chip Root Alternatives` limits the qualifying root group to one, two, or three candidates, with zero disabling chip-root extensions. `Chip Job Nodes` sets the per-probe software-visit limit before work returns to the host. Its default is 8,000 and zero disables the limit. For a baseline trace, use `--legacy-extensions --chip-job-nodes 0`.
+
+To install in a UCI GUI, add `neoblue.exe` (Windows) or the `build/neoblue` executable (Linux) as a new UCI engine. In Arena: **Engines → Install New Engine**, select the executable, choose UCI, and save. In Cute Chess: add the executable under **Engines**, protocol **UCI**. Keep `data/period-repertoire.book` at the process working directory or set `BookFile` to its absolute path. For reproducible output set `Mode=Deterministic`, `OwnBook=false`, `Threads=1`, and use a fixed node limit.
+
+## Scope and validation status
+
+This is a usable engine and an executable historical model, but not a claim of exact 1997 source reconstruction. See [`docs/fidelity.md`](docs/fidelity.md) for verified vs inferred features, [`docs/research.md`](docs/research.md) for primary references, and [`docs/benchmarks.md`](docs/benchmarks.md) for measured validation. Perft verifies move legality. Match replay tests game-record legality and samples choices. Independent period-engine tournaments and exact historical search-trace comparison require software, hardware and match log material that was not available in this workspace; no Elo or exact-move-reproduction claim is made.
