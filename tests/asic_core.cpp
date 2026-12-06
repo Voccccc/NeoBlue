@@ -186,6 +186,37 @@ bool selfTest() {
     if (!require(progressAbort.state==State::NodeLimit && progressAbort.witness.empty(),
                  "no-progress still respects an unfinished command")) return false;
 
+    using namespace nb::score_words;
+    const Score loss{-1,0}, drawLow{0,-TieLimit}, drawHigh{0,TieLimit}, gain{1,0};
+    if (!require(loss<drawLow && drawLow<drawHigh && drawHigh<gain
+                 && rank(loss)<rank(drawLow) && rank(drawHigh)<rank(gain)
+                 && childThreshold(rank(drawHigh))==rank({0,-TieLimit})+1,
+                 "all signed draw ties lie between ordinary loss and gain")) return false;
+    board.setFen("k7/P7/K7/8/8/8/8/8 w - - 0 1");
+    const chip_eval::Image scoreImage(board,EvalParams{});
+    const int tie=chip_eval::positionalScore(board,scoreImage);
+    Command pair;
+    pair.depth=0;
+    pair.orderedThreshold=draw(tie);
+    if (!require(tie>0 && execute(board,scoreImage,pair).state==State::AtLeast,
+                 "ROM draw accepts its positional tie")) return false;
+    pair.orderedThreshold=draw(tie+1);
+    if (!require(execute(board,scoreImage,pair).state==State::Below,
+                 "one more point of draw tie rejects the same ROM bound")) return false;
+    pair.orderedThreshold=ordinary(1);
+    if (!require(execute(board,scoreImage,pair).state==State::Below,
+                 "a positive draw tie never crosses into ordinary gain")) return false;
+    board.setFen("8/8/4P3/4K3/8/8/8/7k w - - 0 1");
+    const chip_eval::Image winningImage(board,EvalParams{});
+    const int winTie=chip_eval::positionalScore(board,winningImage);
+    pair.orderedThreshold=theoretical(1,winTie);
+    const auto orderedWin=execute(board,winningImage,pair);
+    if (!require(orderedWin.state==State::AtLeast && orderedWin.counts.romWins==1,
+                 "ROM win accepts the theoretical word and the positional tie")) return false;
+    ++*pair.orderedThreshold;
+    if (!require(execute(board,winningImage,pair).state==State::Below,
+                 "a higher positional tie rejects the same theoretical win")) return false;
+
     std::cout << "ASIC functional checks passed\n";
     return true;
 }

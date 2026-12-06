@@ -33,7 +33,7 @@ def eval_position(proc, position=None, command="eval"):
     components.update({key: int(value) for key, value in fields(lines[-2]).items()})
     assert sum(components.values()) == int(result["total"]), (components, result)
     assert int(result["fast"]) + int(result["slow"]) == int(result["total"]), result
-    assert len(components) == 43, len(components)
+    assert len(components) == 44, len(components)
     return fields(lines[0]), result, components
 
 
@@ -113,6 +113,34 @@ with subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PI
             assert stats["fast_tests"] == stats["slow_tests"]
         else:
             assert int(stats["fast_tests"]) > int(stats["slow_tests"])
+    # Both sides castle, then Black moves its rook away from the king wing.
+    castle = "fen 4k2r/6pp/8/8/8/4p3/P4PQ1/4K2R w Kk - 0 1 moves e1g1 e8g8 f2e3 f8e8"
+    _, _, old_castle = eval_position(engine, castle)
+    send(engine, "setoption name Historical Evaluation Interactions value true")
+    _, _, combined = eval_position(engine, castle)
+    assert old_castle["rook_king_pressure"] == 0
+    assert combined["rook_king_pressure"] > 0
+    assert combined["rooks_on_files"] < old_castle["rooks_on_files"]
+    low_material = castle.replace("P4PQ1", "P4P2")
+    _, _, reduced = eval_position(engine, low_material)
+    assert 0 <= reduced["rook_king_pressure"] < combined["rook_king_pressure"]
+    before_castle = castle.replace("e8g8 f2e3 f8e8", "h7h6 f2e3")
+    _, _, prospective = eval_position(engine, before_castle)
+    _, _, no_rights = eval_position(engine, before_castle.replace("w Kk", "w K"))
+    assert prospective["rook_king_pressure"] > 0 and no_rights["rook_king_pressure"] == 0
+
+    send(engine, "setoption name Historical Two Part Scores value true",
+         "setoption name Chip Fast Window value 0",
+         "position fen 7k/8/8/8/8/8/4Q3/K7 w - - 0 1 moves a1a2 h8g8 a2a1 g8h8 a1a2 h8g8 a2a1")
+    for cluster in ("Off", "Deterministic"):
+        send(engine, f"setoption name Cluster Simulation value {cluster}")
+        for preference in (1, -1):
+            send(engine, f"setoption name Draw Preference value {preference}", "go searchmoves g8h8 depth 1")
+            report = read_until(engine, "bestmove")
+            assert report[-1].split()[1] == "g8h8"
+            assert any(" score cp 0 " in line for line in report), report
+            pair = next(fields(line) for line in report if line.startswith("info string score_words "))
+            assert pair["primary"] == "0" and int(pair["secondary"]) == preference * 4, pair
     send(engine, "quit")
     assert engine.wait(timeout=10) == 0
 print("Verified configuration widths, root lifetime, component scores and both chip evaluation paths")

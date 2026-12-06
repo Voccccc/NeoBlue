@@ -112,13 +112,13 @@ class Image {
     }
 public:
     const EvalParams weights;
-    const int rootPhase;
+    const int rootPhase, rootSide;
     const RookFileTable rookModel;
     std::array<Scales,25> scales{};
     uint64_t checksum = 14695981039346656037ULL;
 
     Image(const Board& root, const EvalParams& p, bool contextual = true)
-        : weights(p), rootPhase(contextual ? materialPhase(root) : 24), rookModel(p) {
+        : weights(p), rootPhase(contextual ? materialPhase(root) : 24), rootSide(root.side), rookModel(p) {
         for (int phase = 0; phase <= 24; ++phase)
             scales[phase] = {phase, 12+phase/2, 36-phase/2};
         set(BehindPassed,0,p.passedPawn/2);
@@ -206,6 +206,9 @@ public:
             set(JointSignature,0,i,(majorMinor(white)-majorMinor(black))*p.mobility);
             set(Development,0,i,((i%16)-(i/16))*p.mobility*(rootPhase+8)/32);
         }
+        if (p.drawPreference)
+            for (int address=0;address<tables[Contempt].entries;++address)
+                set(Contempt,0,address,p.drawPreference);
         updateChecksum();
     }
 
@@ -217,6 +220,10 @@ public:
             for (int word : {value.king,value.pawns,value.passers}) checksum = (checksum ^ word)*1099511628211ULL;
         for (const auto& input : generatorInputs()) checksum = (checksum ^ uint32_t(input.second))*1099511628211ULL;
         checksum = (checksum ^ uint32_t(weights.deepBlueRookFiles))*1099511628211ULL;
+        if (weights.historicalInteractions) checksum=(checksum^2u)*1099511628211ULL;
+        const auto contempt=ram.begin()+tableOffset[Contempt];
+        if (std::any_of(contempt,contempt+tables[Contempt].entries,[](auto word){return word!=0;}))
+            checksum=(checksum^uint32_t(rootSide))*1099511628211ULL;
     }
 
     bool writeRegister(const std::string& name, int bank, uint32_t value) {
@@ -287,6 +294,7 @@ struct Breakdown {
     std::array<int,TableCount> ram{};
     int material=0, pawnRace=0, kingPressure=0, pawnMajority=0, oppositeReduction=0;
     int fast=0, total=0;
+    int rookKingPressure=0;
     void dump(std::ostream& out, const Board& leaf, const Image& image, const Pieces& pieces) const {
         out << "info string eval_begin perspective=white leaf_phase=" << pieces.phase << " root_phase="
             << image.rootPhase << " checksum=" << image.checksum << '\n';
@@ -304,6 +312,7 @@ struct Breakdown {
             out << "info string eval_component family=" << tables[i].name << " cp=" << ram[i] << '\n';
         out << "info string eval_extra material=" << material << " pawn_race=" << pawnRace
             << " king_pressure=" << kingPressure << " pawn_majority=" << pawnMajority
+            << " rook_king_pressure=" << rookKingPressure
             << " opposite_bishop_reduction=" << oppositeReduction << '\n';
         out << "info string eval_end fast=" << fast << " slow=" << total-fast << " total=" << total
             << " side_to_move=" << total*leaf.side << std::endl;
@@ -573,7 +582,8 @@ static void evaluatePieces(const Board& board, const Image& image, const Attacks
         for (int file=0; file<8; ++file) if (pieces.count[side][ROOK]) {
             bool rook=false;
             for (int rank=0; rank<8; ++rank) rook|=board.sq[rank*16+file]==sign*ROOK;
-            if (rook) delta.ram[RookFiles]+=sign*image.rookModel.score(board,image.weights,pieces.phase,
+            if (rook) delta.ram[RookFiles]+=sign*image.rookModel.score(board,image.weights,
+                image.weights.historicalInteractions?0:pieces.phase,
                 side,file,!pieces.pawns[side][file],!pieces.pawns[enemy][file],image.rookEntries(side));
         }
     }
@@ -650,7 +660,10 @@ static void evaluatePins(const Board& board, const Image& image, const Attacks& 
     }
 }
 
-struct Safety { int shelter=0, storm=0, pressure=0; int total() const { return shelter+storm+pressure; } };
+struct Safety {
+    int shelter=0, storm=0, pressure=0, rookHalf=0;
+    int total() const { return 2*(shelter+storm+pressure)-rookHalf; }
+};
 
 static Safety kingArea(const Board& board, const Image& image, const Attacks& attacks,
                        int side, int king) {
@@ -687,6 +700,19 @@ static Safety kingArea(const Board& board, const Image& image, const Attacks& at
     return terms;
 }
 
+static int rookKingPressure(const Board& board,const Image& image,const Pieces& pieces,
+                            int side,int king,CastledWing wing) {
+    const int attacker=1-side;
+    if (wing==NeitherWing || !pieces.count[attacker][ROOK]) return 0;
+    int pressure=0;
+    for (int file=0;file<8;++file) {
+        if (std::abs(file-(king&7))>1 && !(file==0 && (king&7)==2) && !(file==7 && (king&7)==5)) continue;
+        pressure+=image.rookModel.score(board,image.weights,0,attacker,file,!pieces.pawns[attacker][file],
+                                        !pieces.pawns[side][file],image.rookEntries(attacker),king,wing);
+    }
+    return pressure;
+}
+
 static void evaluateKingAndDevelopment(const Board& board, const Image& image, const Attacks& attacks,
                                        const Pieces& pieces, Breakdown& delta) {
     int undeveloped[2]={};
@@ -695,14 +721,26 @@ static void evaluateKingAndDevelopment(const Board& board, const Image& image, c
         const int king=board.king[side], sign=sideSign(side), home=side?112:0;
         struct Option { Safety terms; int weight; };
         std::array<Option,3> positions{};
-        positions[0]={kingArea(board,image,attacks,side,king),4};
+        const bool interactions=image.weights.historicalInteractions;
+        const auto assess=[&](int square,CastledWing wing) {
+            auto terms=kingArea(board,image,attacks,side,square);
+            if (interactions) terms.rookHalf=rookKingPressure(board,image,pieces,side,square,wing);
+            return terms;
+        };
+        positions[0]={assess(king,board.castled[side]),4};
         for (int wing=0; wing<2; ++wing) {
             if (!(board.castle & (1<<(side*2+wing))) || board.castled[side]!=NeitherWing) continue;
             const int destination=home+(wing?2:6);
             int difficulty=0;
-            for (int f=wing?1:5; f<=(wing?3:6); ++f)
-                difficulty+=int(bool(board.sq[home+f]))+int(attacks.any(1-side,home+f));
-            positions[wing+1]={kingArea(board,image,attacks,side,destination),std::max(1,4-difficulty)};
+            for (int f=wing?1:5; f<=(wing?3:6); ++f) {
+                difficulty+=int(bool(board.sq[home+f]));
+                if (!interactions || f!=1) difficulty+=int(attacks.any(1-side,home+f));
+            }
+            if (interactions) {
+                if (king!=home+4 || board.sq[home+(wing?0:7)]!=sign*ROOK) continue;
+                difficulty+=int(attacks.any(1-side,home+4));
+            }
+            positions[wing+1]={assess(destination,wing?QueenSide:KingSide),std::max(1,4-difficulty)};
         }
         int best=positions[0].terms.total();
         for (const auto& option : positions)
@@ -710,15 +748,20 @@ static void evaluateKingAndDevelopment(const Board& board, const Image& image, c
         int weights=0;
         Safety blended;
         for (auto option : positions) if (option.weight) {
-            option.weight+=int(option.terms.total()==best);
+            if (interactions) {
+                for (const auto& other : positions)
+                    if (other.weight && option.terms.total()>other.terms.total()) ++option.weight;
+            } else option.weight+=int(option.terms.total()==best);
             weights+=option.weight;
             blended.shelter+=option.weight*option.terms.shelter;
             blended.storm+=option.weight*option.terms.storm;
             blended.pressure+=option.weight*option.terms.pressure;
+            blended.rookHalf+=option.weight*option.terms.rookHalf;
         }
         delta.ram[Shelter]+=sign*blended.shelter*relevance/(24*weights);
         delta.ram[Storm]+=sign*blended.storm*relevance/(24*weights);
         delta.kingPressure+=sign*blended.pressure*relevance/(24*weights);
+        delta.rookKingPressure-=sign*blended.rookHalf*relevance/(48*weights);
         for (int f : {1,2,5,6}) {
             const int pc=board.sq[home+f];
             undeveloped[side]+=pc==sign*((f==1 || f==6)?KNIGHT:BISHOP);
@@ -744,7 +787,7 @@ static Breakdown full(const Board& board, const Image& image, const Pieces& piec
         for (int file=0; file<8; ++file) wings[file/4]|=pawns[file]>0;
         if (wings[0]!=wings[1]) delta.reg[MissingWing]-=lead*image.read(MissingWing,side);
     }
-    delta.total=delta.material+delta.pawnRace+delta.pawnMajority+delta.kingPressure;
+    delta.total=delta.material+delta.pawnRace+delta.pawnMajority+delta.kingPressure+delta.rookKingPressure;
     for (int value : delta.reg) delta.total+=value;
     for (int value : delta.ram) delta.total+=value;
     const auto& a=pieces.count[0];
@@ -763,6 +806,20 @@ static Breakdown full(const Board& board, const Image& image, const Pieces& piec
 inline int score(const Board& leaf, const Image& image) {
     const Pieces pieces(leaf);
     return full(leaf,image,pieces,fast(leaf,image,pieces)).total*leaf.side;
+}
+
+inline int positionalScore(const Board& leaf,const Image& image) {
+    return score(leaf,image)-image.tempo(leaf.side<0);
+}
+
+inline int drawRank(const Board& leaf,const Image& image,int repetition=0) {
+    if (!repetition) return score_words::draw(positionalScore(leaf,image));
+    // The original material-to-contempt address map was not published.
+    const auto phase=Pieces(leaf).phase;
+    const int preference=image.read(Contempt,0,phase*8);
+    if (preference) return score_words::draw((preference>0?1:-1)*leaf.side*image.rootSide*repetition);
+    const int positional=positionalScore(leaf,image);
+    return score_words::draw(((positional<0)-(positional>0))*repetition);
 }
 
 } // namespace chip_eval

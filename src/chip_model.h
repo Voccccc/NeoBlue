@@ -4,6 +4,7 @@
 #include <iostream>
 #include <utility>
 #include "chess_position.h"
+#include "score_words.h"
 
 namespace nb {
 
@@ -12,7 +13,8 @@ struct EvalParams {
     int bishopPair=28, doubledPawn=14, isolatedPawn=12, passedPawn=18, rookOpen=16, rookSeventh=18;
     int kingShelter=9, kingAttack=5, centralControl=3, tempo=8, outpost=10, mobility=2;
     int pawnAdvance=3, passedAdvance=3, backwardPawn=8, pawnMajority=4, pinnedPiece=10, semiOpenRook=8;
-    bool deepBlueRookFiles=true;
+    bool deepBlueRookFiles=true, historicalInteractions=false;
+    int drawPreference=0;
 };
 
 inline int pieceValue(int t,const EvalParams& p){switch(t){case PAWN:return p.pawn;case KNIGHT:return p.knight;case BISHOP:return p.bishop;case ROOK:return p.rook;case QUEEN:return p.queen;default:return 0;}}
@@ -113,8 +115,9 @@ public:
     }
 
     int score(const Board& b, const EvalParams& p, int phase, int sideIndex, int file,
-              bool semiOpen, bool unopposed, const uint32_t* words = nullptr) const {
-        if (!enabled) return semiOpen ? (unopposed ? p.rookOpen : p.semiOpenRook) : 0;
+              bool semiOpen, bool unopposed, const uint32_t* words = nullptr,
+              int prospectiveKing=-1, CastledWing prospectiveWing=NeitherWing) const {
+        if (!enabled) return semiOpen && prospectiveKing<0 ? (unopposed ? p.rookOpen : p.semiOpenRook) : 0;
 
         const int side = sideIndex == 0 ? 1 : -1;
         int exposed = 0;
@@ -143,18 +146,20 @@ public:
         if (frontRook < 0) return 0;
 
         const int centrality = std::min(file, 7 - file);
-        const int enemyKingFile = b.king[1 - sideIndex] & 7;
+        const int enemyKingFile = (prospectiveKing<0?b.king[1-sideIndex]:prospectiveKing)&7;
         const bool nearKing = std::abs(file - enemyKingFile) <= 1
             || (file == 0 && enemyKingFile == 2) || (file == 7 && enemyKingFile == 5);
-        const bool bothCastled = b.castled[0] != NeitherWing && b.castled[1] != NeitherWing;
+        const auto enemyWing=prospectiveKing<0?b.castled[1-sideIndex]:prospectiveWing;
+        const bool bothCastled=b.castled[sideIndex]!=NeitherWing && enemyWing!=NeitherWing;
         auto read = [&](bool open, int block, bool semi, int rooks) {
             // A promoted third rook shares the two-rook hardware bucket.
             const int address=index(open, block, semi, std::min(2, rooks), centrality);
             const uint32_t raw=words?words[address]:0;
             const Entry entry=words?Entry{int(raw&63),4-int((raw>>6)&3),4-int(raw>>8)}:table[address];
-            if (!bothCastled || !nearKing) return entry.base;
-            int multiplier = b.castled[0] == b.castled[1] ? entry.sameWing : entry.oppositeWing;
-            return entry.base + entry.base * multiplier * phase / 48;
+            if (!bothCastled || !nearKing) return prospectiveKing<0?entry.base:0;
+            const int multiplier=b.castled[sideIndex]==enemyWing?entry.sameWing:entry.oppositeWing;
+            if (prospectiveKing>=0) return entry.base*multiplier; // Unscaled half-centipawns.
+            return entry.base+entry.base*multiplier*phase/48;
         };
 
         auto value = [&](bool open, bool clearEnemyLevers) {

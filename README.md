@@ -149,3 +149,9 @@ Set **Mode** to **1997** and **Historical Match** to **true** for persistent gam
 ### Experimental search details
 
 Enable **Chip No Progress** with the functional ASIC to test the reconstructed local shortcut. Enable **Host Extension Probes** with **Reconstructed Host** to test earlier reduced-depth offsets and isolated threat probes. Both options default to false. The standalone chip accepts the no_progress flag on each probe. [Structural benchmark](BENCHMARKS.md)
+
+### Historical evaluation and scores
+
+Enable **Historical Evaluation Interactions** to route rook-file pressure into king safety. The evaluator weighs the current king position alongside available castling destinations and scales the blend by remaining material. Full move histories preserve the castling directions that the rook-file table uses. The `eval` breakdown reports `rook_king_pressure` separately.
+
+Enable **Historical Two Part Scores** to use the reconstructed host and ASIC with a primary score and a tie-break. UCI reports a draw as `score cp 0`. Enable **Diagnostics** to see both words in `info string score_words`. **Draw Preference** sets whether the root side seeks (`1`) or avoids (`-1`) repetition. The default (`0`) estimates the preference from the position. Both historical options are opt-in. [Evidence](RESEARCH.md#evaluation-interactions-and-two-part-scores) · [Benchmarks](BENCHMARKS.md#evaluation-and-score-experiment)

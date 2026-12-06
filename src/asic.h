@@ -26,7 +26,7 @@ struct Controls {
     int extensionMask=PawnSeventh;
     int repeatMatches=1;
     bool nearRepetition=true, rules=true, rom=true, ignoreStalemate=false;
-    bool noProgress=false;
+    bool noProgress=false, drawTies=true;
 };
 
 struct Command {
@@ -35,6 +35,7 @@ struct Command {
     int plyBase=0;
     uint64_t nodeLimit=0;
     std::optional<int> offsetThreshold;
+    std::optional<int> orderedThreshold;
     Move previous;
     Controls controls;
 };
@@ -53,6 +54,7 @@ struct Result {
     int threshold=0;
     Counts counts;
     std::vector<Move> witness;
+    bool ordered=false;
     bool complete() const { return state==State::AtLeast || state==State::Below; }
 };
 

@@ -91,6 +91,24 @@ On Game 5 the Legacy and Historical deterministic policies finished iterations 5
 
 Independent tests exercised first-move fail-high, confirmed late fail-high, and expected all-fail-low behavior. An independent scheduler test checked that a mixed evidence wave could report an inconclusive mate probe without counting it as completed. The capped Junior runs primarily expose PV evidence and parallel chip thresholds. The independent fixtures supply coverage for the rarer phases. The 260 cluster-off replay records remained identical to the frozen 2.0 build. All 17 Windows tests passed.
 
+## Evaluation and score experiment
+
+| Test | Previous settings | Experimental settings |
+|---|---:|---:|
+| Mean absolute static error on 227 IBM evaluations, in printed points | 40.564 | 40.555 |
+| Matches among 254 completed depth-3 rematch searches | 87 | 88 |
+| Matches from move 13 onward among 183 completed searches | 68 | 68 |
+
+The static test uses the White-score convention and compares the evaluation interaction alone. It changed 25 of the 227 static scores. The move replay used the reconstructed host and chip evaluator in both arms, full move histories, a visit cap of 180,000 per position, 4 MB hash and no book. Both arms completed the same 254 of 260 positions. The only changed move at completed depth 3 was `...Bb4` on Game 5 move 10, which matched the archive. This shallow replay shows little change in move agreement. The two-part ordering was checked separately at adjacent ASIC thresholds for a drawn and a won endgame, and on a threefold repetition with opposing preferences through the UCI host. [Paired records](data/eval-score-interactions.json.gz)
+
+With both options off, all 260 book-off depth-3 records reproduced the frozen v2.0 build at a 500,000-visit limit, including moves, scores, PVs and work counts. All 17 Windows tests passed.
+
+Reproduce the static comparison with `python tests/evaluation_benchmark.py cmake-reference/neoblue.exe --output prior.json.gz` and add `--interactions` with a separate output path for the second arm. Run the move replay with the following command. For the previous settings omit the last two `--option` arguments and choose a separate output path.
+
+```text
+python tests/accuracy_benchmark.py cmake-reference/neoblue.exe --stride 1 --depths 3 --score-depth 0 --rank-depth 0 --book-through 0 --nodes 180000 --trace-nodes 1 --match-log-nodes 0 --hash 4 --option "Reconstructed Host=true" --option "Chip Evaluation=true" --option "Historical Evaluation Interactions=true" --option "Historical Two Part Scores=true" --output experiment.json
+```
+
     python tests/sp_benchmark.py cmake-reference/neoblue.exe --profiles cluster-legacy cluster async --depth 6 --visits 1500000 --warmup 4 --repeats 2 --output parallel-search.json
 
 [Raw search and cluster telemetry](data/parallel-search-policy.json.gz)

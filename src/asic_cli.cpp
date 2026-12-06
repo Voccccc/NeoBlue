@@ -50,8 +50,9 @@ bool readProbe(std::istream& in, asic::Command& request) {
         {"singular_white",&c.singularChecks[0]},{"singular_black",&c.singularChecks[1]}
     };
     const std::pair<const char*,bool*> flags[] = {{"rules",&c.rules},{"rom",&c.rom},
-        {"near_repetition",&c.nearRepetition},{"ignore_stalemate",&c.ignoreStalemate},{"no_progress",&c.noProgress}};
+        {"near_repetition",&c.nearRepetition},{"ignore_stalemate",&c.ignoreStalemate},{"no_progress",&c.noProgress},{"draw_ties",&c.drawTies}};
     std::string key,text;
+    std::optional<int> primary,tie;
     while (in>>key) {
         if (!(in>>text)) return false;
         if (key=="nodes") {
@@ -60,12 +61,22 @@ bool readProbe(std::istream& in, asic::Command& request) {
         }
         int value;
         if (!decimal(text,value)) return false;
+        if (key=="ordered_threshold") { request.orderedThreshold=value; continue; }
+        if (key=="threshold_primary") { primary=value; continue; }
+        if (key=="threshold_secondary") { tie=value; continue; }
         if (key=="offset_threshold") { request.offsetThreshold=value; continue; }
         auto number=std::find_if(std::begin(numbers),std::end(numbers),[&](auto pair) { return key==pair.first; });
         if (number!=std::end(numbers)) { *number->second=value; continue; }
         auto flag=std::find_if(std::begin(flags),std::end(flags),[&](auto pair) { return key==pair.first; });
         if (flag==std::end(flags) || (value!=0 && value!=1)) return false;
         *flag->second=value!=0;
+    }
+    if (primary || tie) {
+        if (request.orderedThreshold || !primary || *primary<asic::ScoreMin || *primary>asic::ScoreMax
+            || tie.value_or(0)<asic::ScoreMin || tie.value_or(0)>asic::ScoreMax) return false;
+        const score_words::Score words{int16_t(*primary),int16_t(tie.value_or(0))};
+        if (!score_words::supported(words)) return false;
+        request.orderedThreshold=score_words::rank(words);
     }
     return true;
 }
@@ -80,8 +91,12 @@ void report(const asic::Result& result) {
               << " near=" << c.nearRepeats << " no_progress=" << c.noProgress << " capture_mode=" << c.captureMode << " attack_mode=" << c.attackMode
               << " pawn_ext=" << c.pawnExtensions << " hung_ext=" << c.hungExtensions
               << " offsets=" << c.offsetTests << " root_ext=" << c.rootExtensions << " rom=" << c.romHits
-              << " rom_wins=" << c.romWins
-              << " witness=";
+              << " rom_wins=" << c.romWins;
+    if (result.ordered) {
+        const auto words=score_words::words(result.threshold);
+        std::cout << " threshold_primary=" << words.primary << " threshold_secondary=" << words.secondary;
+    }
+    std::cout << " witness=";
     if (result.witness.empty()) std::cout << '-';
     for (size_t i=0; i<result.witness.size(); ++i)
         std::cout << (i?",":"") << moveUci(result.witness[i]);

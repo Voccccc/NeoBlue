@@ -120,6 +120,7 @@ def main():
     parser.add_argument("engine", type=Path)
     parser.add_argument("--archive", type=Path, default=ROOT / "data" / "ibm-1997-history.json.gz")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--interactions", action="store_true")
     args = parser.parse_args()
     archive = read_json(args.archive)
     rows, excluded = paired_roots(archive)
@@ -127,13 +128,15 @@ def main():
         raise ValueError("no alignable archive observations")
     with subprocess.Popen([str(args.engine.resolve())], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, bufsize=1) as proc:
+        if args.interactions:
+            send(proc, "setoption name Historical Evaluation Interactions value true")
         measure(proc, rows)
         rook = rook_example(proc, archive)
         send(proc, "quit")
         if proc.wait(timeout=10):
             raise RuntimeError("NeoBlue failed")
     report = {"engine": input_identity(args.engine), "archive": input_identity(args.archive),
-              "comparison": compare(rows), "pairing": dict(Counter(row["source"] for row in rows)),
+              "interactions": args.interactions, "comparison": compare(rows), "pairing": dict(Counter(row["source"] for row in rows)),
               "excluded": excluded, "rook_example": rook, "rows": rows}
     data = (json.dumps(report, separators=(",", ":")) + "\n").encode("utf-8")
     args.output.parent.mkdir(parents=True, exist_ok=True)

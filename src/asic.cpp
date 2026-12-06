@@ -103,7 +103,8 @@ int checkClass(Board& board, Move move, int mating, int singular, const EvalPara
     return singular && (escapes==1 || queenContact || rookContact || hung(board,weights,defender).count) ? 2 : 0;
 }
 
-std::optional<bool> pawnRom(const Board& board) {
+struct PawnRom { int owner, distance; };
+std::optional<PawnRom> pawnRom(const Board& board) {
     if (board.nonKingCount!=1 || board.castle || board.ep>=0 || board.half>=98) return std::nullopt;
     for (int rank=1; rank<7; ++rank) for (int file=0; file<8; ++file) {
         const int square=rank*16+file;
@@ -113,7 +114,7 @@ std::optional<bool> pawnRom(const Board& board) {
         const auto& kpk=threePieceTables().pawn;
         const int distance=kpk.distance(index(board.king[owner<0]),index(board.king[owner>0]),
                                         index(square),board.side==owner);
-        return distance!=0;
+        return PawnRom{owner,distance};
     }
     return std::nullopt;
 }
@@ -137,22 +138,32 @@ class Search {
     int slowEstimateWhite=0;
     State abort=State::Invalid;
 
-    int repeats(const Board& board) const {
-        if (!controls.repeatMatches) return 0;
+    struct Repetition { int matches=0, distance=0; };
+    Repetition repeats(const Board& board) const {
+        Repetition result;
+        if (!controls.repeatMatches) return result;
         const int last=int(board.positionHistory.size())-1;
-        if (last<2) return 0;
         const int floor=std::max(0,last-std::min(RepetitionPlies,board.half));
-        int matches=0;
-        for (int i=last-2; i>=floor; i-=2) matches+=board.positionHistory[i]==board.positionHistory[last];
-        return matches;
+        for (int i=last-2;i>=floor;i-=2) {
+            if (board.positionHistory[i]!=board.positionHistory[last]) continue;
+            if (!result.matches) result.distance=last-i;
+            ++result.matches;
+        }
+        return result;
     }
 
-    bool canRepeat(Board& board, Move move) const {
-        if (typeOf(board.sq[move.from])==PAWN || captureKind(board,move)) return false;
+    int draw(const Board& board,int distance=0) const {
+        return command.orderedThreshold && controls.drawTies ? chip_eval::drawRank(board,image,distance):0;
+    }
+
+    std::optional<int> repetitionMove(Board& board, Move move) const {
+        if (typeOf(board.sq[move.from])==PAWN || captureKind(board,move)) return std::nullopt;
         const auto undo=board.make(move);
-        const bool repeated=repeats(board)>=controls.repeatMatches;
+        const auto repeated=repeats(board);
+        std::optional<int> value;
+        if (repeated.matches>=controls.repeatMatches) value=-draw(board,repeated.distance);
         board.unmake(move,undo);
-        return repeated;
+        return value;
     }
 
     bool noProgress(const Board& board,int level) {
@@ -179,14 +190,20 @@ class Search {
         auto fast=chip_eval::fast(board,image,pieces);
         ++result.counts.fast;
         const int prediction=std::clamp((fast.fast+slowEstimateWhite)*board.side,-StaticMax,StaticMax);
-        if (allowEstimate && controls.fastWindow && std::abs(prediction-threshold)>controls.fastWindow) {
+        const int orderedPrediction=command.orderedThreshold ? score_words::ordinary(prediction):prediction;
+        const bool ordinaryThreshold=!command.orderedThreshold ||
+            (std::abs(threshold)>score_words::TieLimit && std::abs(threshold)<=score_words::OrdinaryBase+StaticMax);
+        const int compare=command.orderedThreshold?score_words::words(threshold).primary:threshold;
+        if (allowEstimate && controls.fastWindow && ordinaryThreshold
+            && std::abs(prediction-compare)>controls.fastWindow) {
             ++result.counts.fastDecisions;
-            return prediction;
+            return orderedPrediction;
         }
         const auto full=chip_eval::full(board,image,pieces,fast);
         ++result.counts.slow;
         slowEstimateWhite=(3*slowEstimateWhite+full.total-fast.fast)/4;
-        return std::clamp(full.total*board.side,-StaticMax,StaticMax);
+        const int score=std::clamp(full.total*board.side,-StaticMax,StaticMax);
+        return command.orderedThreshold?score_words::ordinary(score):score;
     }
 
     bool canVisit(int level) {
@@ -234,26 +251,29 @@ class Search {
         board.legal(one,true);
         if (!one.empty() && captureKind(board,one.front())==KING) one=orderedMoves(board,MoveMode::All,check);
         if (one.empty()) {
-            if (check) return -Mate+command.plyBase+level>=threshold;
+            if (check) return -(command.orderedThreshold?score_words::Mate:Mate)+command.plyBase+level>=threshold;
             if (controls.ignoreStalemate && depth==1) return evaluate(board,threshold,false)>=threshold;
-            return 0>=threshold;
+            return draw(board)>=threshold;
         }
-        if (controls.rules && (board.half>=100 || board.insufficientMaterial())) return 0>=threshold;
-        if (controls.repeatMatches && repeats(board)>=controls.repeatMatches) {
+        if (controls.rules && (board.half>=100 || board.insufficientMaterial())) return draw(board)>=threshold;
+        const auto repeated=repeats(board);
+        if (controls.repeatMatches && repeated.matches>=controls.repeatMatches) {
             ++result.counts.exactRepeats;
-            return 0>=threshold;
+            return draw(board,repeated.distance)>=threshold;
         }
         if (controls.rom) {
             if (const auto win=pawnRom(board)) {
                 ++result.counts.romHits;
-                if (!*win) return 0>=threshold;
-                // The ROM identifies a win. Its winning score code is
-                // unrecovered, so leave the score to evaluation and search.
+                if (!win->distance) return draw(board)>=threshold;
                 ++result.counts.romWins;
+                if (command.orderedThreshold && board.half+win->distance-1<=100) {
+                    const int side=board.side==win->owner?1:-1;
+                    return score_words::theoretical(side,chip_eval::positionalScore(board,image))>=threshold;
+                }
             }
         }
         if (controls.noProgress) {
-            if (!check && board.half<96 && std::abs(threshold)<=StaticMax && noProgress(board,level)) {
+            if (!check && board.half<96 && std::abs(threshold)<=(command.orderedThreshold?score_words::OrdinaryBase+StaticMax:StaticMax) && noProgress(board,level)) {
                 ++result.counts.noProgress;
                 return false;
             }
@@ -266,7 +286,8 @@ class Search {
         if (q && !check && evaluate(board,threshold,true)>=threshold) return true;
         const int side=board.side<0;
         const bool quietChecks=branch.mating[side] || branch.singular[side];
-        const bool tryRepeat=controls.nearRepetition && controls.repeatMatches && board.half>=3 && threshold<=0;
+        const bool tryRepeat=controls.nearRepetition && controls.repeatMatches && board.half>=3
+            && threshold<=(command.orderedThreshold && controls.drawTies?RepetitionPlies:0);
         auto mode=check?MoveMode::Evasions:MoveMode::All;
         if (!check && q && !quietChecks && !tryRepeat) { mode=MoveMode::Captures; ++result.counts.captureMode; }
         if (!check && !q && depth<=controls.attackPlies && level>0) {
@@ -274,7 +295,9 @@ class Search {
             ++result.counts.attackMode;
         }
         if (mode==MoveMode::Attacks && tryRepeat) {
-            for (Move move : orderedMoves(board,MoveMode::All,false)) if (canRepeat(board,move)) {
+            for (Move move : orderedMoves(board,MoveMode::All,false)) {
+                const auto drawScore=repetitionMove(board,move);
+                if (!drawScore || *drawScore<threshold) continue;
                 proof[level].push_back(move);
                 ++result.counts.nearRepeats;
                 return true;
@@ -282,10 +305,13 @@ class Search {
         }
         const auto moves=orderedMoves(board,mode,check);
         for (Move move : moves) {
-            if (tryRepeat && mode!=MoveMode::Attacks && canRepeat(board,move)) {
-                proof[level].push_back(move);
-                ++result.counts.nearRepeats;
-                return true;
+            if (tryRepeat && mode!=MoveMode::Attacks) {
+                const auto drawScore=repetitionMove(board,move);
+                if (drawScore && *drawScore>=threshold) {
+                    proof[level].push_back(move);
+                    ++result.counts.nearRepeats;
+                    return true;
+                }
             }
             const bool quiet=q && !check && !move.promo && !captureKind(board,move);
             if (quiet && !quietChecks) continue;
@@ -319,7 +345,11 @@ class Search {
         if (moves.empty()) return;
         // One absolute threshold for all candidates. The local numerical
         // defaults stand in for unpublished match offset registers.
-        const int offset=command.offsetThreshold ? *command.offsetThreshold : evaluate(board,0,false)-32;
+        int offset;
+        if (command.orderedThreshold) {
+            offset=command.offsetThreshold?score_words::ordinary(*command.offsetThreshold):
+                score_words::shift(evaluate(board,0,false),-32);
+        } else offset=command.offsetThreshold?*command.offsetThreshold:evaluate(board,0,false)-32;
         for (Move move : moves) {
             const auto undo=board.make(move);
             ++result.counts.offsetTests;
@@ -338,12 +368,13 @@ class Search {
 public:
     Search(const chip_eval::Image& config,const Command& request,const PermitVisit& visitor)
         : image(config),command(request),controls(request.controls),permit(visitor) {
-        result.threshold=command.threshold;
+        result.threshold=command.orderedThreshold.value_or(command.threshold);
+        result.ordered=command.orderedThreshold.has_value();
         if (controls.noProgress) path.resize(controls.stackLimit);
     }
     Result run(Board& board) {
         const Branch branch{controls.matingChecks,controls.singularChecks};
-        const bool passed=atLeast(board,command.depth,command.threshold,0,command.previous,branch);
+        const bool passed=atLeast(board,command.depth,result.threshold,0,command.previous,branch);
         result.state=abort!=State::Invalid?abort:passed?State::AtLeast:State::Below;
         if (result.state==State::AtLeast) result.witness=std::move(proof[0]);
         return std::move(result);
@@ -359,7 +390,10 @@ bool valid(const Command& command) {
     return command.depth>=0 && command.depth<StackSlots && command.plyBase>=0 && command.plyBase<=255
         && (!command.previous || (!(command.previous.from&0x88) && !(command.previous.to&0x88)
             && (!command.previous.promo || (command.previous.promo>=KNIGHT && command.previous.promo<=QUEEN))))
-        && score(command.threshold) && (!command.offsetThreshold || score(*command.offsetThreshold))
+        && score(command.threshold)
+        && (!command.orderedThreshold || (*command.orderedThreshold>=-score_words::Limit-1 &&
+                                          *command.orderedThreshold<=score_words::Limit+1))
+        && (!command.offsetThreshold || score(*command.offsetThreshold))
         && checks(c.matingChecks) && checks(c.singularChecks)
         && c.fastWindow>=0 && c.fastWindow<=StaticMax && c.stackLimit>=1 && c.stackLimit<=StackSlots
         && c.attackPlies>=0 && c.attackPlies<=2 && c.rootExtensions>=0 && c.rootExtensions<=7
