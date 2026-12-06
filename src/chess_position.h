@@ -178,6 +178,23 @@ inline int captureKind(const Board& b, Move move) {
     return EMPTY;
 }
 
+// A same-colored piece occupies a different square. Castling rights and
+// en-passant state must agree before this can represent one reversible move.
+inline Move reversibleDisplacement(const Board& earlier,const Board& current) {
+    if (earlier.side!=-current.side || earlier.castle!=current.castle || earlier.ep>=0 || current.ep>=0
+        || earlier.castled!=current.castled) return {};
+    int from=-1,to=-1;
+    for (int rank=0;rank<8;++rank) for (int file=0;file<8;++file) {
+        const int square=16*rank+file, old=earlier.sq[square], piece=current.sq[square];
+        if (old==piece) continue;
+        if (!piece && sideOf(old)==earlier.side && typeOf(old)!=PAWN && from<0) from=square;
+        else if (!old && sideOf(piece)==earlier.side && to<0) to=square;
+        else return {};
+    }
+    if (from<0 || to<0 || earlier.sq[from]!=current.sq[to]) return {};
+    return {uint8_t(from),uint8_t(to)};
+}
+
 inline auto chipOrderKey(const Board& b, Move move) {
     const auto squarePriority = [&](int square) { return 127-(b.side>0?square:(square^112)); };
     const int victim=captureKind(b,move);

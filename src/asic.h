@@ -26,6 +26,7 @@ struct Controls {
     int extensionMask=PawnSeventh;
     int repeatMatches=1;
     bool nearRepetition=true, rules=true, rom=true, ignoreStalemate=false;
+    bool noProgress=false;
 };
 
 struct Command {
@@ -42,6 +43,7 @@ struct Counts {
     uint64_t full=0, quiescence=0, fast=0, slow=0, fastDecisions=0, cutoffs=0;
     uint64_t mating=0, singular=0, exactRepeats=0, nearRepeats=0, captureMode=0, attackMode=0;
     uint64_t pawnExtensions=0, hungExtensions=0, offsetTests=0, rootExtensions=0, romHits=0, romWins=0;
+    uint64_t noProgress=0;
     int maximumPly=0;
     uint64_t nodes() const { return full+quiescence; }
 };

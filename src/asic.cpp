@@ -132,6 +132,8 @@ class Search {
     Result result;
     std::array<std::vector<Move>,StackSlots> proof;
     std::vector<Move> extended;
+    struct Frame { Board board; Move followed; };
+    std::vector<Frame> path;
     int slowEstimateWhite=0;
     State abort=State::Invalid;
 
@@ -151,6 +153,25 @@ class Search {
         const bool repeated=repeats(board)>=controls.repeatMatches;
         board.unmake(move,undo);
         return repeated;
+    }
+
+    bool noProgress(const Board& board,int level) {
+        const int oldest=std::max(0,level-std::min(RepetitionPlies,board.half));
+        for (int index=level-3;index>=oldest;index-=2) {
+            auto& earlier=path[index];
+            const Move shortcut=reversibleDisplacement(earlier.board,board);
+            if (!shortcut || shortcut==earlier.followed) continue;
+            std::vector<Move> alternatives;
+            earlier.board.legal(alternatives);
+            if (std::find(alternatives.begin(),alternatives.end(),shortcut)==alternatives.end()) continue;
+            const auto undo=earlier.board.make(shortcut,false);
+            const bool same=earlier.board.sq==board.sq && earlier.board.side==board.side
+                && earlier.board.castle==board.castle && earlier.board.castled==board.castled
+                && earlier.board.ep==board.ep;
+            earlier.board.unmake(shortcut,undo);
+            if (same) return true;
+        }
+        return false;
     }
 
     int evaluate(const Board& board, int threshold, bool allowEstimate) {
@@ -231,6 +252,13 @@ class Search {
                 ++result.counts.romWins;
             }
         }
+        if (controls.noProgress) {
+            if (!check && board.half<96 && std::abs(threshold)<=StaticMax && noProgress(board,level)) {
+                ++result.counts.noProgress;
+                return false;
+            }
+            path[level].board=board;
+        }
         if (!q && !level) {
             rootOffsets(board,branch);
             if (abort!=State::Invalid) return false;
@@ -271,6 +299,7 @@ class Search {
                 else { --child.singular[side]; ++result.counts.singular; }
             }
             const bool extend=!level && std::find(extended.begin(),extended.end(),move)!=extended.end();
+            if (controls.noProgress) path[level].followed=move;
             const bool reply=atLeast(board,depth-1+int(extend),1-threshold,level+1,move,child);
             board.unmake(move,undo);
             if (abort!=State::Invalid) return false;
@@ -294,6 +323,7 @@ class Search {
         for (Move move : moves) {
             const auto undo=board.make(move);
             ++result.counts.offsetTests;
+            if (controls.noProgress) path[0].followed=move;
             const bool reply=atLeast(board,controls.offsetDepth,1-offset,1,move,branch);
             board.unmake(move,undo);
             if (abort!=State::Invalid) return;
@@ -309,6 +339,7 @@ public:
     Search(const chip_eval::Image& config,const Command& request,const PermitVisit& visitor)
         : image(config),command(request),controls(request.controls),permit(visitor) {
         result.threshold=command.threshold;
+        if (controls.noProgress) path.resize(controls.stackLimit);
     }
     Result run(Board& board) {
         const Branch branch{controls.matingChecks,controls.singularChecks};

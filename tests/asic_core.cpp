@@ -159,6 +159,33 @@ bool selfTest() {
     command.depth=2;
     const auto offset=execute(board,image,command);
     if (!require(offset.counts.offsetTests==1 && offset.counts.rootExtensions==1,"root-only singular offset")) return false;
+    // This independent position admits reversible rook routes to the same
+    // destination while the other side shuttles. Exact repetition alone
+    // does not account for the shortcut firings.
+    board.setFen("7k/6pp/8/8/8/8/R6P/K7 w - - 0 1");
+    const chip_eval::Image reversibleImage(board,EvalParams{});
+    Command progress;
+    progress.depth=7;
+    progress.threshold=410;
+    progress.controls.rootExtensions=0;
+    progress.controls.extensionMask=0;
+    progress.controls.matingChecks={0,0};
+    progress.controls.singularChecks={0,0};
+    const auto full=execute(board,reversibleImage,progress);
+    progress.controls.noProgress=true;
+    const auto pruned=execute(board,reversibleImage,progress);
+    if (!require(full.complete() && pruned.state==full.state && pruned.counts.noProgress>0
+                 && full.counts.noProgress==0 && pruned.counts.nodes()<full.counts.nodes(),
+                 "reversible shortcut finds the same bound with fewer visits")) return false;
+    progress.threshold=Mate-1;
+    if (!require(execute(board,reversibleImage,progress).counts.noProgress==0,
+                 "no-progress cutoffs leave mate thresholds alone")) return false;
+    progress.threshold=410;
+    progress.nodeLimit=1;
+    const auto progressAbort=execute(board,reversibleImage,progress);
+    if (!require(progressAbort.state==State::NodeLimit && progressAbort.witness.empty(),
+                 "no-progress still respects an unfinished command")) return false;
+
     std::cout << "ASIC functional checks passed\n";
     return true;
 }

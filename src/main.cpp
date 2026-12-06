@@ -78,7 +78,7 @@ struct Options {
     bool matchController=false, offerPonder=true;
     uint64_t matchClockRate=0;
     bool reconstructedHost = false;
-    bool hostNoProgress = true;
+    bool hostNoProgress = true, chipNoProgress=false, hostExtensionProbes=false;
     int hostCompetitiveness=32, hostCreditPercent=100, clockReservePercent=100;
     bool reverseQuietOrder=false;
     int asicAttackPlies = 0;
@@ -316,7 +316,7 @@ struct Shared {
     std::atomic<bool> stop{false};
     std::atomic<uint64_t> nodes{0}, hostNodes{0}, chipNodes{0}, chipQnodes{0}, chipProbes{0}, cutoffs{0};
     std::atomic<uint64_t> fastEvaluations{0}, slowEvaluations{0};
-    std::atomic<uint64_t> asicCommands{0}, asicFastDecisions{0}, asicExactRepeats{0}, asicAttackModes{0};
+    std::atomic<uint64_t> asicCommands{0}, asicFastDecisions{0}, asicExactRepeats{0}, asicAttackModes{0}, asicNoProgress{0};
     std::atomic<uint64_t> chipMatingChecks{0}, chipSingularChecks{0};
     std::atomic<uint64_t> chipAborts{0}, chipOffsetProbes{0}, chipRootExtensions{0}, chipPawnExtensions{0};
     std::atomic<uint64_t> chipCaptureMode{0}, chipHungExtensions{0};
@@ -860,6 +860,7 @@ public:
         c.nearRepetition=opt.historicalDraws && opt.chip.repetitionLookahead;
         c.fastWindow=opt.chipFastWindow;
         c.attackPlies=opt.asicAttackPlies;
+        c.noProgress=opt.chipNoProgress && !auxiliary && !job.ignoreRepetition;
         if (opt.reconstructedHost) c.stackLimit=std::clamp(MAX_PLY-ply,1,asic::StackSlots);
         c.rootExtensions=opt.historicalExtensions && depth>=4 && !auxiliary ? (1<<opt.chip.rootAlternatives)-1 : 0;
         c.extensionMask=opt.historicalExtensions ? asic::PawnSeventh : 0;
@@ -878,6 +879,8 @@ public:
         shared->asicFastDecisions+=answer.counts.fastDecisions;
         shared->asicExactRepeats+=answer.counts.exactRepeats;
         shared->asicAttackModes+=answer.counts.attackMode;
+        shared->asicNoProgress+=answer.counts.noProgress;
+        if (auxiliary) shared->hostTrace.auxiliaryVisits+=answer.counts.nodes();
         shared->cutoffs+=answer.counts.cutoffs;
         shared->chipMatingChecks+=answer.counts.mating;
         shared->chipSingularChecks+=answer.counts.singular;
@@ -925,17 +928,28 @@ public:
         return competitive;
     }
 
-    int nullThreatCredit(const Board& b, int ply) {
+    int nullThreatCredit(const Board& b, int ply,bool auxiliary=false) {
         Board passed = b;
         passed.side = -passed.side;
         passed.ep = -1;
         ChipJob job{opt.chip.jobNodes > 0 ? opt.chip.jobNodes : -1, false, true};
         const int threat = -staticEvaluation(b) + scoreCp(160);
         shared->threatProbes.fetch_add(1, std::memory_order_relaxed);
-        if (!dispatchChip(passed, 1, threat, ply, 0, {}, job)
-            || job.aborted || shouldStop()) return 0;
-        shared->threatProbes.fetch_add(1, std::memory_order_relaxed);
-        bool mate = dispatchChip(passed, 1, MATE - MAX_PLY, ply, 0, {}, job);
+        if (auxiliary) {
+            // The pass is a host-side question. The chip receives a fresh
+            // position and runs an ordinary, isolated minimum-window job.
+            passed.half=0;
+            passed.positionHistory.clear();
+            passed.recordPosition();
+        }
+        const auto saved=auxiliary?pv[ply]:std::vector<Move>{};
+        const bool hasThreat=dispatchChip(passed,1,threat,ply,0,{},job,false,auxiliary);
+        if (auxiliary) pv[ply]=saved;
+        if (!hasThreat || job.aborted || shouldStop()) return 0;
+        if (auxiliary && job.remaining>=0) job.remaining=opt.chip.jobNodes;
+        shared->threatProbes.fetch_add(1,std::memory_order_relaxed);
+        bool mate=dispatchChip(passed,1,MATE-MAX_PLY,ply,0,{},job,false,auxiliary);
+        if (auxiliary) pv[ply]=saved;
         return !job.aborted && mate ? 4 : 2;
     }
 
@@ -1097,7 +1111,7 @@ public:
 
     int hostCompetitive(Board& board,const std::vector<Move>& moves,Move candidate,
                         int depth,int reference,int ply) {
-        if (depth<6 || std::abs(reference)>MATE_BAND) return 0;
+        if (depth<(opt.hostExtensionProbes?5:6) || std::abs(reference)>MATE_BAND) return 0;
         const int offset=reference-scoreCp(opt.hostCompetitiveness);
         const int reduced=std::min(2,depth-host::ChipDepth);
         int members=0;
@@ -1107,7 +1121,10 @@ public:
             ++shared->hostTrace.offsetCommands;
             const bool refuted=dispatchChip(board,reduced,1-offset,ply+1,0,move,job,false,true);
             board.unmake(move,undo);
-            if (job.aborted || shared->stop.load(std::memory_order_relaxed)) return std::nullopt;
+            if (job.aborted || shared->stop.load(std::memory_order_relaxed)) {
+                ++shared->hostTrace.inconclusiveOffsets;
+                return std::nullopt;
+            }
             return !refuted;
         };
         auto supported=qualifies(candidate);
@@ -1331,7 +1348,7 @@ public:
                     signals.competitive=hostCompetitive(board,moves,move,depth,std::min(value,beta),ply);
                     if (!threat && recent && !check) {
                         ++trace.threatTests;
-                        threat=nullThreatCredit(board,ply);
+                        threat=nullThreatCredit(board,ply,opt.hostExtensionProbes);
                     }
                     signals.threat=threat.value_or(0);
                     signals.influence=influenced;
@@ -2231,11 +2248,14 @@ struct Engine {
                               << " absolute=" << t.absSingular.load() << " singular=" << t.singular.load()
                               << " binary=" << t.binary.load() << " trinary=" << t.trinary.load()
                               << " offset_commands=" << t.offsetCommands.load() << " threat_tests=" << t.threatTests.load()
+                              << " auxiliary_visits=" << t.auxiliaryVisits.load()
+                              << " inconclusive_offsets=" << t.inconclusiveOffsets.load()
                               << " threat_awards=" << t.threatAwards.load() << " mate_awards=" << t.mateAwards.load()
                               << " influence=" << t.influence.load() << " domain=" << t.domain.load()
                               << " cutoffs=" << t.cutoffs.load() << " first_cutoffs=" << t.firstCutoffs.load()
                               << " scouts=" << t.scouts.load() << " window_rechecks=" << t.windowRechecks.load()
-                              << " no_progress=" << t.noProgress.load() << " resplits=" << t.resplits.load()
+                              << " no_progress=" << t.noProgress.load() << " chip_no_progress=" << s->asicNoProgress.load()
+                              << " resplits=" << t.resplits.load()
                               << " depth_caps=" << t.depthCaps.load() << " root_high=" << t.rootHigh.load()
                               << " root_low=" << t.rootLow.load() << " root_near_low=" << t.rootNearLow.load()
                               << " leader_changes=" << leaderChanges << " previous_pv_prefix=" << sharedPrefix << '\n';
@@ -2269,7 +2289,8 @@ struct Engine {
                 std::cout << "info string asic commands=" << s->asicCommands.load()
                           << " fast_decisions=" << s->asicFastDecisions.load()
                           << " exact_repeats=" << s->asicExactRepeats.load()
-                          << " attack_modes=" << s->asicAttackModes.load() << std::endl;
+                          << " attack_modes=" << s->asicAttackModes.load()
+                          << " no_progress=" << s->asicNoProgress.load() << std::endl;
             output.unlock();
             s->waitForPonderRelease();
             if (!best) best = rootMoves.front();
@@ -2646,6 +2667,27 @@ static bool historicalHostSuite() {
     const int right=searcher.historicalHostSearch(board,0,cpProbe-10,cpProbe+10,1,alternative);
     if (!require(left==right && shared.threatProbes.load()>0 && board.fen()==before
                  && board.positionHistory==pathBefore,"pass and score probes leave the real history intact")) return false;
+
+    Shared experimental;
+    opt.hostExtensionProbes=true;
+    Searcher probes(opt,&experimental,nullptr,&image);
+    std::vector<Move> options;
+    board.legal(options);
+    if (options.empty()) return false;
+    probes.hostCompetitive(board,options,options.front(),5,cpProbe,1);
+    if (!require(experimental.hostTrace.offsetCommands.load()>0
+                 && experimental.hostTrace.auxiliaryVisits.load()>0
+                 && board.fen()==before && board.positionHistory==pathBefore,
+                 "shallower host offset probes count separately and undo their moves")) return false;
+    const std::vector<Move> witness{options.front()};
+    probes.pv[1]=witness;
+    probes.nullThreatCredit(board,1,true);
+    if (!require(probes.pv[1]==witness && board.fen()==before && board.positionHistory==pathBefore,
+                 "isolated pass leaves move history and the main witness intact")) return false;
+    probes.opt.chip.jobNodes=1;
+    if (!require(probes.hostCompetitive(board,options,options.front(),5,cpProbe,1)==0
+                 && experimental.hostTrace.inconclusiveOffsets.load()>0,
+                 "unfinished offset probes cannot award credit")) return false;
     return true;
 }
 
@@ -2722,7 +2764,7 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\noption name Chip No Progress type check default false\noption name Host Extension Probes type check default false\nuciok"<<std::endl;}
       else if(cmd=="isready"){std::lock_guard<std::mutex> output(e.outputMutex);std::cout<<"readyok"<<std::endl;}
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
         if(k=="mode"){
@@ -2738,6 +2780,8 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
         }
         else if(k=="match clock rate") e.opt.matchClockRate=std::clamp(std::stoi(val),0,100000000);
         else if(k=="ponder") e.opt.offerPonder=lower(val)=="true";
+        else if(k=="chip no progress") e.opt.chipNoProgress=lower(val)=="true";
+        else if(k=="host extension probes") e.opt.hostExtensionProbes=lower(val)=="true";
         else if(k=="host competitiveness") e.opt.hostCompetitiveness=std::clamp(std::stoi(val),16,48);
         else if(k=="host credit percent") e.opt.hostCreditPercent=std::clamp(std::stoi(val),75,125);
         else if(k=="host reverse quiet order") e.opt.reverseQuietOrder=lower(val)=="true";

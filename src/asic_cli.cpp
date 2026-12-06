@@ -50,7 +50,7 @@ bool readProbe(std::istream& in, asic::Command& request) {
         {"singular_white",&c.singularChecks[0]},{"singular_black",&c.singularChecks[1]}
     };
     const std::pair<const char*,bool*> flags[] = {{"rules",&c.rules},{"rom",&c.rom},
-        {"near_repetition",&c.nearRepetition},{"ignore_stalemate",&c.ignoreStalemate}};
+        {"near_repetition",&c.nearRepetition},{"ignore_stalemate",&c.ignoreStalemate},{"no_progress",&c.noProgress}};
     std::string key,text;
     while (in>>key) {
         if (!(in>>text)) return false;
@@ -77,7 +77,7 @@ void report(const asic::Result& result) {
               << " max_ply=" << c.maximumPly << " fast=" << c.fast << " slow=" << c.slow
               << " fast_decisions=" << c.fastDecisions << " cutoffs=" << c.cutoffs
               << " mating=" << c.mating << " singular=" << c.singular << " repetitions=" << c.exactRepeats
-              << " near=" << c.nearRepeats << " capture_mode=" << c.captureMode << " attack_mode=" << c.attackMode
+              << " near=" << c.nearRepeats << " no_progress=" << c.noProgress << " capture_mode=" << c.captureMode << " attack_mode=" << c.attackMode
               << " pawn_ext=" << c.pawnExtensions << " hung_ext=" << c.hungExtensions
               << " offsets=" << c.offsetTests << " root_ext=" << c.rootExtensions << " rom=" << c.romHits
               << " rom_wins=" << c.romWins

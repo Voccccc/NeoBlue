@@ -67,3 +67,16 @@ Replayed all six games with isolated FENs, complete move histories, persistent s
 ## Milestone 8 inverse reconstruction
 
 The capped training sweep favored a 24 cp fast-filter window, with penalized loss 0.49984 against 0.52458. Games 5–6 reversed that ordering. The full two-game holdout scored 23/68 on the prior and 21/68 on both fitted alternatives. The release retains the prior and distributes the two alternatives for research. Default replay matched the frozen result at all 260 positions. [Method and variance](MILESTONE-8.md) · [Calibration data](data/milestone-8-calibration.json.gz)
+
+## Chip no-progress and host extension probe experiment
+
+The comparison enables each option independently and together, with books off and full game histories. The deterministic runs stop at iteration 6 or 1.6 million physical visits for Game 2 move 37 and 5.5 million for Game 5 move 11. Software and main combined plies are measured separately. Auxiliary visits can change the visit budget without contributing to main combined depth. IBM's combined depths are estimates from Junior. [Published search characteristics](https://www.sjeng.org/ftp/deepblue.pdf#page=13)
+
+| Position | Prior and combined host / main depth | Chip-only shortcut count | Prior / experimental offset probes | Prior / experimental awarded quarters |
+|---|---:|---:|---:|---:|
+| Game 2 move 37 | 3 / 25 | 0 | 40 / 346 | 2 / 5 |
+| Game 5 move 11 | 5 / 38 | 1 | 4 / 412 | 3 / 10 |
+
+Game 5's chip-only arm used 195 fewer physical visits after one shortcut. The combined arms reached the same completed moves as their prior arms and cashed no delayed credit. The experiment increased host evidence without closing the depth gap. A depth-seven independent rook fixture produced matching bounds across five thresholds. At threshold 410 the pruning arm fired seven times and reduced visits from 3,145 to 3,110. All 17 Windows tests passed. With the experiment off, the reconstructed build matched all 260 compatibility replay records from v2.0.0. [Paired traces and fixture](data/structural-search-experiment.json.gz)
+
+    python tests/structural_search.py cmake-reference/neoblue.exe --asic cmake-reference/neoblue-asic.exe --jobs 4 --output structural-search.json.gz

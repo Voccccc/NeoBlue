@@ -83,18 +83,8 @@ inline bool pawnPassed(const Board& board,Move move) {
 
 inline std::optional<Move> reversibleShortcut(Board ancestor,const Board& now,
                                                const std::vector<Move>& earlier,Move followed) {
-    if (ancestor.side==now.side || ancestor.castle!=now.castle || ancestor.ep>=0 || now.ep>=0
-        || ancestor.castled!=now.castled) return std::nullopt;
-    int from=-1,to=-1;
-    for (int rank=0; rank<8; ++rank) for (int file=0; file<8; ++file) {
-        const int square=rank*16+file, old=ancestor.sq[square], piece=now.sq[square];
-        if (old==piece) continue;
-        if (!piece && sideOf(old)==ancestor.side && typeOf(old)!=PAWN && from<0) from=square;
-        else if (!old && sideOf(piece)==ancestor.side && to<0) to=square;
-        else return std::nullopt;
-    }
-    if (from<0 || to<0 || ancestor.sq[from]!=now.sq[to]) return std::nullopt;
-    const Move move{uint8_t(from),uint8_t(to)};
+    const Move move=reversibleDisplacement(ancestor,now);
+    if (!move) return std::nullopt;
     if (move==followed || std::find(earlier.begin(),earlier.end(),move)==earlier.end()) return std::nullopt;
     ancestor.make(move,false);
     return ancestor.castle==now.castle && ancestor.ep==now.ep && ancestor.castled==now.castled
@@ -107,7 +97,7 @@ struct Trace {
     std::atomic<uint64_t> ttHits{0},ttCutoffs{0},ttStores{0},orderHits{0},envelopeHits{0};
     std::atomic<uint64_t> cashEvents{0},quartersSpent{0},quartersAwarded{0},creditRechecks{0};
     std::atomic<uint64_t> absSingular{0},singular{0},binary{0},trinary{0},offsetCommands{0};
-    std::atomic<uint64_t> threatTests{0},threatAwards{0},mateAwards{0},influence{0},domain{0};
+    std::atomic<uint64_t> auxiliaryVisits{0}, inconclusiveOffsets{0}, threatTests{0},threatAwards{0},mateAwards{0},influence{0},domain{0};
     std::atomic<uint64_t> cutoffs{0},firstCutoffs{0},scouts{0},windowRechecks{0},noProgress{0};
     std::atomic<uint64_t> resplits{0},depthCaps{0},rootHigh{0},rootLow{0},rootNearLow{0};
     std::atomic<int> mainCombined{0};

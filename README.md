@@ -145,3 +145,7 @@ Set **Mode** to **1997** and **Historical Match** to **true** for persistent gam
 ### Release and calibration
 
 [NeoBlue 2.0 release guide](RELEASE.md) · [Evidence-constrained calibration](MILESTONE-8.md) · [Reusable UCI profiles](data/neoblue-2.0-profiles.json)
+
+### Experimental search details
+
+Enable **Chip No Progress** with the functional ASIC to test the reconstructed local shortcut. Enable **Host Extension Probes** with **Reconstructed Host** to test earlier reduced-depth offsets and isolated threat probes. Both options default to false. The standalone chip accepts the no_progress flag on each probe. [Structural benchmark](BENCHMARKS.md)
