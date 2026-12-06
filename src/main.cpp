@@ -438,6 +438,24 @@ public:
     int hostIteration=0;
     sp::Machine* machine=nullptr;
     int logicalNode=0;
+    enum class Expected { Principal, Cut, All };
+    bool auxiliarySearch=false;
+
+    bool parallelEvidence(int ply) const {
+        return remote && !auxiliarySearch && machine->settings().historicalSearch
+            && hostIteration>machine->settings().warmup && ply<=machine->settings().splitPly
+            && machine->canSplit();
+    }
+
+    Searcher& prepareWorker(int node,int ply) {
+        auto& worker=remote(node);
+        worker.beginRemote(*this);
+        std::copy_n(path.begin(),ply+1,worker.path.begin());
+        std::copy_n(forcingPath.begin(),ply+1,worker.forcingPath.begin());
+        std::copy_n(legalPath.begin(),ply+1,worker.legalPath.begin());
+        std::copy_n(hostPath.begin(),ply+1,worker.hostPath.begin());
+        return worker;
+    }
     std::function<Searcher&(int)> remote;
     uint64_t jobStart=0, remoteGeneration=0;
 
@@ -514,7 +532,10 @@ public:
 
     void countNode(std::atomic<uint64_t>& counter, int ply) {
         ++localNodes;
-        if (machine && &counter==&shared->hostNodes) machine->visit(logicalNode);
+        if (&counter==&shared->hostNodes) {
+            if (machine) machine->visit(logicalNode);
+            if (auxiliarySearch) ++shared->hostTrace.auxiliaryVisits;
+        }
         counter.fetch_add(1, std::memory_order_relaxed);
         shared->nodes.fetch_add(1, std::memory_order_relaxed);
         raiseMax(shared->maxPly, ply);
@@ -989,12 +1010,13 @@ public:
 
     std::optional<int> hostChipWindow(Board& board,int depth,int alpha,int beta,int ply,Move previous) {
         auto& trace=shared->hostTrace;
-        ++trace.boundary[ply];
+        if (!auxiliarySearch) ++trace.boundary[ply];
         std::vector<Move> line;
         auto probe=[&](int threshold)->std::optional<bool> {
             ++shared->chipProbes;
             ChipJob job{(depth>0 || machine) && opt.chip.jobNodes>0?opt.chip.jobNodes:-1};
-            const bool passes=dispatchChip(board,depth,threshold,ply,0,previous,job,true);
+            const bool passes=dispatchChip(board,depth,threshold,ply,0,previous,job,
+                                           !auxiliarySearch,auxiliarySearch);
             if (job.aborted || shared->stop.load(std::memory_order_relaxed)) {
                 if (job.aborted && !shared->stop.load(std::memory_order_relaxed)) ++shared->chipAborts;
                 pv[ply].clear();
@@ -1017,7 +1039,8 @@ public:
         if (beta<=-MATE) return finish(beta);
         // Both edges are independent null-window commands.
         std::optional<bool> farEdge;
-        if (machine && machine->settings().probeWidth>1 && alpha> -MATE && beta<=MATE) {
+        if (!auxiliarySearch && machine && machine->settings().probeWidth>1 && alpha> -MATE && beta<=MATE) {
+            machine->boundaryWindow();
             const int edges[]{alpha+1,beta};
             std::vector<sp::ChipWork> work(2);
             std::array<bool,2> passes{}, valid{};
@@ -1070,16 +1093,48 @@ public:
         // The hardware's ordinary score ladder is coarser than the host's
         // draw and mate encodings. Skip tests that encode the same chip word.
         while (lower<upper) {
-            const int threshold=lower+(upper-lower+1)/2;
+            const auto lowerBound=[&](int threshold) {
+                return std::abs(threshold)<=scoreCp(asic::StaticMax)
+                    ? scoreCp(asicThreshold(threshold)) : threshold;
+            };
+            const auto upperBound=[&](int threshold) {
+                return std::abs(threshold)<=scoreCp(asic::StaticMax)
+                    ? scoreCp(asicThreshold(threshold)-1) : threshold-1;
+            };
+            const int span=upper-lower;
+            const int thresholds[]{lower+(span+2)/3,lower+(2*span+2)/3};
+            if (!auxiliarySearch && machine && machine->settings().historicalSearch
+                && machine->settings().probeWidth>1 && span>=scoreCp(8)
+                && asicThreshold(thresholds[0])<asicThreshold(thresholds[1])) {
+                machine->boundaryWindow();
+                std::vector<sp::ChipWork> work(2);
+                std::array<std::optional<bool>,2> results;
+                std::array<std::vector<Move>,2> lines;
+                for (size_t i=0;i<work.size();++i) {
+                    ++shared->chipProbes;
+                    ChipJob job{opt.chip.jobNodes>0?opt.chip.jobNodes:-1};
+                    const bool passed=dispatchChip(board,depth,thresholds[i],ply,0,previous,job,true,false,&work[i]);
+                    if (!job.aborted) results[i]=passed;
+                    else if (!shared->stop.load()) ++shared->chipAborts;
+                    if (passed) lines[i]=std::move(pv[ply]);
+                }
+                machine->chips(logicalNode,work,[](size_t){return true;});
+                if (shouldStop() || (!results[0] && !results[1])) return std::nullopt;
+                for (size_t i=0;i<results.size();++i) {
+                    if (!results[i]) continue;
+                    if (*results[i]) {
+                        lower=std::max(lower,lowerBound(thresholds[i]));
+                        line=std::move(lines[i]);
+                    } else upper=std::min(upper,upperBound(thresholds[i]));
+                }
+                if (lower>upper) return std::nullopt;
+                continue;
+            }
+            const int threshold=lower+(span+1)/2;
             auto over=probe(threshold);
             if (!over) return std::nullopt;
-            if (*over) {
-                lower=std::abs(threshold)<=scoreCp(asic::StaticMax)
-                    ? scoreCp(asicThreshold(threshold)) : threshold;
-            } else {
-                upper=std::abs(threshold)<=scoreCp(asic::StaticMax)
-                    ? scoreCp(asicThreshold(threshold)-1) : threshold-1;
-            }
+            if (*over) lower=lowerBound(threshold);
+            else upper=upperBound(threshold);
         }
         return finish(std::clamp(lower,alpha,beta));
     }
@@ -1139,6 +1194,101 @@ public:
         return members;
     }
 
+    struct ParallelCredit { int competitive=0; std::optional<int> threat; };
+
+    ParallelCredit parallelCredit(const Board& board,const std::vector<Move>& moves,Move candidate,
+                                  int depth,int reference,int ply,sp::Split phase,bool testThreat) {
+        ParallelCredit evidence;
+        const bool full=phase==sp::Split::PrincipalEvidence;
+        const bool testOffsets=depth>host::ChipDepth && std::abs(reference)<=MATE_BAND;
+        if (!testOffsets && !testThreat) return evidence;
+
+        // Offset and pass results use fixed thresholds independent of live alpha.
+        const int offset=reference-scoreCp(opt.hostCompetitiveness);
+        const int threat=-staticEvaluation(board)+scoreCp(160);
+        const int reduced=std::clamp(depth-host::ChipDepth,1,2);
+        std::vector<sp::Job> types;
+        std::vector<Move> alternatives;
+        if (testThreat) {
+            types={sp::Job::MaterialThreat,sp::Job::MateThreat};
+            ++shared->hostTrace.threatTests;
+        }
+        if (testOffsets) {
+            for (Move move : moves) if (move!=candidate) alternatives.push_back(move);
+            types.insert(types.end(),alternatives.size(),full?sp::Job::FullOffset:sp::Job::ReducedOffset);
+        }
+        const size_t firstOffset=testThreat?2:0;
+        std::vector<bool> answers(types.size());
+        const auto probe=[&](Searcher& worker,size_t i)->std::optional<bool> {
+            Board child=board;
+            ChipJob chipJob{opt.chip.jobNodes>0?opt.chip.jobNodes:-1};
+            if (i<firstOffset) {
+                child.side=-child.side;
+                child.ep=-1;
+                child.half=0;
+                child.positionHistory.clear();
+                child.recordPosition();
+                chipJob.ignoreRepetition=true;
+                ++shared->threatProbes;
+                const int threshold=i==0?threat:MATE-MAX_PLY;
+                const bool passes=worker.dispatchChip(child,1,threshold,ply,0,{},chipJob,false,true);
+                return chipJob.aborted?std::nullopt:std::optional<bool>(passes);
+            }
+            const Move move=alternatives[i-firstOffset];
+            child.make(move);
+            ++shared->hostTrace.offsetCommands;
+            if (full) {
+                // Keep auxiliary software and chip work separate from the
+                // principal search, including its TT and credit envelope.
+                worker.auxiliarySearch=true;
+                const int score=worker.historicalHostSearch(child,depth-1,-offset,1-offset,ply+1,move);
+                worker.auxiliarySearch=false;
+                if (worker.remoteStatus()!=sp::Status::Done) return std::nullopt;
+                return score<=-offset;
+            }
+            const bool refuted=worker.dispatchChip(child,reduced,1-offset,ply+1,0,move,chipJob,false,true);
+            return chipJob.aborted?std::nullopt:std::optional<bool>(!refuted);
+        };
+
+        int competitive=1;
+        bool complete=true;
+        machine->split(phase,types.size(),offset,[&](size_t i,int node,int) {
+            auto& worker=prepareWorker(node,ply);
+            const auto result=probe(worker,i);
+            const auto status=worker.remoteStatus();
+            if (status!=sp::Status::Done) return sp::TaskResult{status,0};
+            if (!result) return sp::TaskResult{sp::Status::Inconclusive,0};
+            answers[i]=*result;
+            return sp::TaskResult{};
+        },[&](size_t i,int,sp::TaskResult result) {
+            if (result.status==sp::Status::Interrupted || shouldStop()) {
+                complete=false;
+                return sp::Decision{false,{}};
+            }
+            std::optional<bool> answer;
+            if (result.status==sp::Status::Done) answer=answers[i];
+            if (result.status==sp::Status::Redistribute) {
+                // The worker's cap is separate from the command cap. Retry
+                // locally with the same question and no worker visit limit.
+                const auto saved=std::move(pv[ply]);
+                answer=probe(*this,i);
+                pv[ply]=saved;
+            }
+            if (i<firstOffset) {
+                if (answer && *answer) evidence.threat=std::max(evidence.threat.value_or(0),i?4:2);
+            } else {
+                if (!answer) { ++shared->hostTrace.inconclusiveOffsets; complete=false; }
+                else if (*answer) ++competitive;
+            }
+            // Pending evidence is only useful until the class is known. A
+            // mixed batch must still deliver the independent threat results.
+            return sp::Decision{testThreat || (complete && competitive<=3),{}};
+        },&types);
+        if (testOffsets && complete && competitive<=3) evidence.competitive=competitive;
+        if (testThreat && !evidence.threat) evidence.threat=0;
+        return evidence;
+    }
+
     bool hostShortcut(const Board& b,int ply) {
         for (int i=ply-3;i>=std::max(0,ply-7) && ply-i<=b.half;i-=2) {
             const auto& row=hostPath[i];
@@ -1166,21 +1316,24 @@ public:
     }
 
     int historicalHostSearch(Board& board,int depth,int alpha,int beta,int ply,Move previous,
-                             host::Credit credit={},bool incomingForcing=false,bool resplit=false) {
+                             host::Credit credit={},bool incomingForcing=false,bool resplit=false,
+                             Expected expected=Expected::Principal) {
         auto& trace=shared->hostTrace;
         pv[ply].clear();
         chipOnly[ply]=false;
         if (shouldStop()) return 0;
         if (ply>=MAX_PLY-1) {
             countNode(shared->hostNodes,ply);
-            ++trace.software[ply];
-            raiseMax(trace.mainCombined,ply);
+            if (!auxiliarySearch) {
+                ++trace.software[ply];
+                raiseMax(trace.mainCombined,ply);
+            }
             return staticEvaluation(board);
         }
         const int alphaStart=alpha, cap=std::max(1,4*(hostIteration-host::ChipDepth));
         forcingPath[ply]=incomingForcing;
         hostPath[ply].valid=false;
-        if (!resplit && opt.historicalExtensions && credit.theirs>host::Limit) {
+        if (!resplit && !auxiliarySearch && opt.historicalExtensions && credit.theirs>host::Limit) {
             const int remaining=std::max(0,cap-ply-std::max(0,depth-host::ChipDepth));
             const auto before=credit;
             const int added=host::cash(credit.mine,credit.theirs,remaining);
@@ -1194,14 +1347,14 @@ public:
         const uint64_t position=board.hash();
         const uint64_t context=host::context(board);
         if (!resplit && (depth<=host::ChipDepth || ply>=cap)) {
-            raiseMax(shared->maxHostPly,ply);
-            if (depth>host::ChipDepth) ++trace.depthCaps;
+            if (!auxiliarySearch) raiseMax(shared->maxHostPly,ply);
+            if (!auxiliarySearch && depth>host::ChipDepth) ++trace.depthCaps;
             const int requested=std::clamp(depth,0,host::ChipDepth);
             // Only physically identical chip commands share a bound. Once
             // credit has cashed in, leftover credit has no effect on a chip job.
             const uint64_t command=host::mix((uint64_t(pack(previous))<<3)|uint64_t(requested));
             const uint64_t key=host::mix(position^context^command^0x8a2cbf8c39f50375ULL);
-            if (auto cached=hostTableLookup(key,requested,alpha,beta,ply)) {
+            if (!auxiliarySearch) if (auto cached=hostTableLookup(key,requested,alpha,beta,ply)) {
                 chipOnly[ply]=true;
                 return *cached;
             }
@@ -1209,6 +1362,7 @@ public:
             auto value=hostChipWindow(board,requested,alpha,beta,ply,previous);
             if (value) {
                 chipOnly[ply]=true;
+                if (auxiliarySearch) return *value;
                 storeHostBound(key,requested,*value,alpha,beta,ply,pv[ply].empty()?Move{}:pv[ply][0]);
                 const auto& stored=tt[key%tt.size()];
                 if (logicalNode && localNodes-before>=1000 && workerResults.size()<32 && stored.key==key)
@@ -1218,12 +1372,14 @@ public:
             if (shouldStop()) return 0;
             ++trace.resplits;
             // A stopped chip command provides no usable score.
-            return historicalHostSearch(board,requested,alpha,beta,ply,previous,credit,incomingForcing,true);
+            return historicalHostSearch(board,requested,alpha,beta,ply,previous,credit,incomingForcing,true,expected);
         }
 
-        ++trace.software[ply];
-        raiseMax(trace.mainCombined,ply);
-        raiseMax(shared->maxHostPly,ply);
+        if (!auxiliarySearch) {
+            ++trace.software[ply];
+            raiseMax(trace.mainCombined,ply);
+            raiseMax(shared->maxHostPly,ply);
+        }
         countNode(shared->hostNodes,ply);
         if (shouldStop()) return 0;
         const bool check=board.inCheck(board.side);
@@ -1235,7 +1391,7 @@ public:
         if (auto known=endgameValue(board,ply)) return *known;
 
         const bool recent=incomingForcing || (ply>1 && forcingPath[ply-1]);
-        if (opt.hostNoProgress && !check && board.half<96 && beta==alpha+1
+        if (!auxiliarySearch && opt.hostNoProgress && !check && board.half<96 && beta==alpha+1
             && std::abs(alpha)<MATE_BAND && hostShortcut(board,ply)) {
             ++trace.noProgress;
             return alpha;
@@ -1244,10 +1400,10 @@ public:
         const uint64_t coverage=hostEnvelope.generation;
         const uint64_t key=host::mix(historyKey^host::mix(uint64_t(credit.mine)+uint64_t(credit.theirs)*4096)
             ^host::mix(coverage)^(remoteGeneration?host::mix(remoteGeneration^0xe1a677c783421856ULL):0)^host::mix(uint64_t(cap-ply)*2+uint64_t(resplit)+0x7800));
-        if (auto hit=hostTableLookup(key,depth,alpha,beta,ply)) return *hit;
+        if (!auxiliarySearch) if (auto hit=hostTableLookup(key,depth,alpha,beta,ply)) return *hit;
 
         auto& order=hostOrder[position%hostOrder.size()];
-        const Move hint=order.key==position?order.move:Move{};
+        const Move hint=!auxiliarySearch && order.key==position?order.move:Move{};
         if (hint) ++trace.orderHits;
         auto priority=[&](Move move) {
             if (hint && hint==move) return 1000000;
@@ -1266,48 +1422,53 @@ public:
         Move bestMove;
         std::optional<int> threat;
         std::vector<bool> refuted;
+        const bool parallel=remote && !auxiliarySearch && machine->canSplit() && !resplit && moves.size()>2
+            && hostIteration>machine->settings().warmup
+            && ply<=machine->settings().splitPly;
+        const bool historical=parallel && machine->settings().historicalSearch;
+        const bool allFirst=historical && beta==alpha+1 && expected==Expected::All;
+        const auto splitMoves=[&](size_t first,sp::Split kind,int expectation) {
+            struct Scout { int score=0; std::vector<TTEntry> entries; };
+            std::vector<Scout> scouts(moves.size()-first);
+            refuted.resize(moves.size());
+            machine->split(kind,scouts.size(),expectation,[&](size_t task,int node,int bound) {
+                auto& worker=prepareWorker(node,ply);
+                const Move candidate=moves[task+first];
+                worker.hostPath[ply].followed=candidate;
+                Board child=board;
+                const bool passed=opt.historicalExtensions && host::pawnPassed(child,candidate);
+                bool forcing=capturedPiece(child,candidate)||candidate.promo||passed;
+                child.make(candidate);
+                forcing|=child.inCheck(child.side);
+                const uint64_t edge=host::mix(historyKey^host::mix(pack(candidate)+0xb70e));
+                const int award=opt.historicalExtensions?hostEnvelope.get(edge):0;
+                ++shared->dispatchJobs;
+                scouts[task].score=-worker.historicalHostSearch(child,depth-1,-bound-1,-bound,
+                    ply+1,candidate,credit.child(award),forcing,false,Expected::Cut);
+                const auto status=worker.remoteStatus();
+                if (status==sp::Status::Done) scouts[task].entries=std::move(worker.workerResults);
+                return sp::TaskResult{status,scouts[task].entries.size()};
+            },[&](size_t task,int,sp::TaskResult result) {
+                if (result.status==sp::Status::Interrupted || shouldStop()) return sp::Decision{false,{}};
+                if (result.status!=sp::Status::Done) return sp::Decision{};
+                importWorkerEntries(scouts[task].entries);
+                refuted[task+first]=scouts[task].score<=expectation;
+                // The master verifies a challenger and applies extension credit.
+                return sp::Decision{refuted[task+first],{}};
+            });
+        };
+        if (allFirst) {
+            splitMoves(0,sp::Split::All,alpha);
+            if (std::all_of(refuted.begin(),refuted.end(),[](bool proved){return proved;})) return alpha;
+        }
         for (size_t index=0;index<moves.size();++index) {
             const Move move=moves[index];
             if (shouldStop()) return 0;
-            if (index==1 && remote && machine->canSplit() && !resplit && moves.size()>2 &&
-                hostIteration>machine->settings().warmup &&
-                ply==std::min(machine->settings().splitPly,hostIteration-host::ChipDepth-1)) {
-                const int expectation=std::min(alpha,best);
+            if (index==1 && parallel && !allFirst &&
+                (historical || ply==std::min(machine->settings().splitPly,hostIteration-host::ChipDepth-1))) {
                 const auto kind=beta>alphaStart+1?sp::Split::Principal:
-                    best>=alphaStart?sp::Split::Cut:sp::Split::All;
-                struct Scout { int score=0; std::vector<TTEntry> entries; };
-                std::vector<Scout> scouts(moves.size()-1);
-                refuted.resize(moves.size());
-                machine->split(kind,scouts.size(),expectation,[&](size_t task,int node,int bound) {
-                    auto& worker=remote(node);
-                    worker.beginRemote(*this);
-                    std::copy_n(path.begin(),ply+1,worker.path.begin());
-                    std::copy_n(forcingPath.begin(),ply+1,worker.forcingPath.begin());
-                    std::copy_n(legalPath.begin(),ply+1,worker.legalPath.begin());
-                    std::copy_n(hostPath.begin(),ply+1,worker.hostPath.begin());
-                    const Move candidate=moves[task+1];
-                    worker.hostPath[ply].followed=candidate;
-                    Board child=board;
-                    const bool passed=opt.historicalExtensions && host::pawnPassed(child,candidate);
-                    bool forcing=capturedPiece(child,candidate)||candidate.promo||passed;
-                    child.make(candidate);
-                    forcing|=child.inCheck(child.side);
-                    const uint64_t edge=host::mix(historyKey^host::mix(pack(candidate)+0xb70e));
-                    const int award=opt.historicalExtensions?hostEnvelope.get(edge):0;
-                    ++shared->dispatchJobs;
-                    scouts[task].score=-worker.historicalHostSearch(child,depth-1,-bound-1,-bound,
-                        ply+1,candidate,credit.child(award),forcing);
-                    const auto status=worker.remoteStatus();
-                    if (status==sp::Status::Done) scouts[task].entries=std::move(worker.workerResults);
-                    return sp::TaskResult{status,scouts[task].entries.size()};
-                },[&](size_t task,int,sp::TaskResult result) {
-                    if (result.status==sp::Status::Interrupted || shouldStop()) return sp::Decision{false,{}};
-                    if (result.status==sp::Status::Redistribute) return sp::Decision{};
-                    importWorkerEntries(scouts[task].entries);
-                    refuted[task+1]=scouts[task].score<=expectation;
-                    // The master verifies a challenger and applies its own extension credit.
-                    return sp::Decision{refuted[task+1],{}};
-                });
+                    historical || best>=alphaStart?sp::Split::Cut:sp::Split::All;
+                splitMoves(1,kind,std::min(alpha,best));
             }
             if (!refuted.empty() && refuted[index]) continue;
             if (shouldStop()) return 0;
@@ -1327,7 +1488,10 @@ public:
             auto undo=board.make(move);
             const bool forcing=board.inCheck(board.side)||victim||move.promo||passed;
             const auto child=[&](int ceiling,int award) {
-                return -historicalHostSearch(board,depth-1,-ceiling,-alpha,ply+1,move,credit.child(award),forcing);
+                const auto childType=ceiling>alpha+1?Expected::Principal:
+                    !index && expected==Expected::Cut?Expected::All:Expected::Cut;
+                return -historicalHostSearch(board,depth-1,-ceiling,-alpha,ply+1,move,
+                                             credit.child(award),forcing,false,childType);
             };
             if (bestMove) ++trace.scouts;
             int value=child(bestMove?alpha+1:beta,oldCredit);
@@ -1336,7 +1500,7 @@ public:
                 value=child(beta,oldCredit);
             }
             const bool legalResult=!shared->stop.load(std::memory_order_relaxed) && !remoteStopped();
-            if (legalResult && !resplit && opt.historicalExtensions && host::creditEligible(value,alpha,best)) {
+            if (legalResult && !resplit && !auxiliarySearch && opt.historicalExtensions && host::creditEligible(value,alpha,best)) {
                 // Test alternative continuations at the parent and a pass
                 // only as evidence for credit. Neither can cut this node off.
                 auto candidateLine=pv[ply+1];
@@ -1345,10 +1509,20 @@ public:
                 host::CreditSignals signals;
                 signals.absolute=moves.size()==1;
                 if (!signals.absolute) {
-                    signals.competitive=hostCompetitive(board,moves,move,depth,std::min(value,beta),ply);
-                    if (!threat && recent && !check) {
-                        ++trace.threatTests;
-                        threat=nullThreatCredit(board,ply,opt.hostExtensionProbes);
+                    const bool testThreat=!threat && recent && !check;
+                    if (parallelEvidence(ply) && (beta>alphaStart+1 || value>=beta)) {
+                        const auto phase=beta>alphaStart+1?sp::Split::PrincipalEvidence:
+                            index?sp::Split::LateCut:sp::Split::FirstCut;
+                        const auto evidence=parallelCredit(board,moves,move,depth,std::min(value,beta),
+                                                           ply,phase,testThreat);
+                        signals.competitive=evidence.competitive;
+                        if (evidence.threat) threat=evidence.threat;
+                    } else {
+                        signals.competitive=hostCompetitive(board,moves,move,depth,std::min(value,beta),ply);
+                        if (testThreat) {
+                            ++trace.threatTests;
+                            threat=nullThreatCredit(board,ply,opt.hostExtensionProbes);
+                        }
                     }
                     signals.threat=threat.value_or(0);
                     signals.influence=influenced;
@@ -1388,7 +1562,7 @@ public:
                 break;
             }
         }
-        if (bestMove) {
+        if (!auxiliarySearch && bestMove) {
             order={position,bestMove};
             // A changed descendant envelope can invalidate the depth of an
             // earlier sibling. Retain its move hint, and recheck its bounds.
@@ -1405,7 +1579,8 @@ public:
         const int prior=creditAllowed?hostEnvelope.get(edge):0;
         if (prior) { ++shared->hostTrace.envelopeHits; ++shared->envelopeHits; }
         const auto searchChild=[&](int award) {
-            return historicalHostSearch(child,depth-1,alpha,beta,1,move,{0,award},forcing);
+            return historicalHostSearch(child,depth-1,alpha,beta,1,move,{0,award},forcing,false,
+                                        beta==alpha+1?Expected::Cut:Expected::Principal);
         };
         int value=searchChild(prior);
         if (!creditAllowed || shared->stop.load() || !host::creditEligible(-value,-beta,-beta)) return value;
@@ -1414,7 +1589,11 @@ public:
         host::CreditSignals signals;
         signals.absolute=rootMoves.size()==1;
         if (!signals.absolute) {
-            signals.competitive=hostCompetitive(position,rootMoves,move,depth,std::min(-value,-alpha),0);
+            if (parallelEvidence(0)) {
+                const auto evidence=parallelCredit(position,rootMoves,move,depth,std::min(-value,-alpha),0,
+                                                   sp::Split::PrincipalEvidence,false);
+                signals.competitive=evidence.competitive;
+            } else signals.competitive=hostCompetitive(position,rootMoves,move,depth,std::min(-value,-alpha),0);
             signals.checkEvasion=root.inCheck(root.side);
             signals.passedPawn=host::pawnPassed(root,move);
         }
@@ -2688,6 +2867,68 @@ static bool historicalHostSuite() {
     if (!require(probes.hostCompetitive(board,options,options.front(),5,cpProbe,1)==0
                  && experimental.hostTrace.inconclusiveOffsets.load()>0,
                  "unfinished offset probes cannot award credit")) return false;
+
+    const auto splitFixture=[&](const char* fen,int alpha,Searcher::Expected expected,
+                                sp::Split phase,const char* first=nullptr) {
+        Board position;
+        if (!position.setFen(fen)) return false;
+        Options config;
+        config.asicEmulator=config.reconstructedHost=true;
+        config.chip.rootAlternatives=0;
+        config.chip.matingChecks=config.chip.singularChecks=0;
+        config.hostNoProgress=false;
+        config.hashMB=1;
+        sp::Config cluster;
+        cluster.policy=sp::Policy::Deterministic;
+        cluster.warmup=0;
+        cluster.nodes=6;
+        sp::Machine machine(cluster);
+        Shared storage;
+        storage.nodeLimit=180000;
+        const chip_eval::Image image(position,config.eval);
+        Searcher master(config,&storage,nullptr,&image);
+        master.machine=&machine;
+        master.hostIteration=6;
+        std::vector<std::unique_ptr<Searcher>> workers(cluster.nodes);
+        master.remote=[&](int node)->Searcher& {
+            auto& worker=workers[node];
+            if (!worker) {
+                worker=std::make_unique<Searcher>(config,&storage,nullptr,&image);
+                worker->machine=&machine;
+                worker->logicalNode=node;
+            }
+            return *worker;
+        };
+        if (first) {
+            Move hint;
+            if (!parseMove(position,first,hint)) return false;
+            const auto key=position.hash();
+            master.hostOrder[key%master.hostOrder.size()]={key,hint};
+        }
+        const auto before=position.fen();
+        const int score=master.historicalHostSearch(position,5,alpha,alpha+1,0,{},
+                                                    {},true,false,expected);
+        const auto& measured=machine.stats();
+        if (position.fen()!=before || storage.stop.load()) return false;
+        if (phase==sp::Split::All) {
+            std::vector<Move> legal;
+            position.legal(legal);
+            return score==alpha && measured.all==1 && measured.completed[size_t(sp::Job::Search)]==legal.size();
+        }
+        const bool typed=measured.started[size_t(sp::Job::ReducedOffset)]>0 &&
+            measured.completed[size_t(sp::Job::MaterialThreat)]>0 &&
+            measured.completed[size_t(sp::Job::MateThreat)]>0 && measured.mixedEvidence>0;
+        return score>alpha && typed && (phase==sp::Split::FirstCut?measured.firstCut>0 && !measured.lateCut:
+            measured.lateCut>0 && !measured.firstCut);
+    };
+    const char* quiet="7k/7p/8/8/8/8/P6P/K7 w - - 0 1";
+    if (!require(splitFixture(quiet,-scoreCp(1000),Searcher::Expected::Cut,sp::Split::FirstCut),
+                 "first fail-high schedules reduced offsets and independent threats")) return false;
+    if (!require(splitFixture(quiet,scoreCp(1000),Searcher::Expected::All,sp::Split::All),
+                 "expected all node schedules every move including its first")) return false;
+    if (!require(splitFixture("7k/7p/8/8/3q4/8/K2R3P/8 w - - 0 1",0,
+                              Searcher::Expected::Cut,sp::Split::LateCut,"d2d1"),
+                 "late fail-high is confirmed before its evidence wave")) return false;
     return true;
 }
 
@@ -2764,7 +3005,7 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\noption name Chip No Progress type check default false\noption name Host Extension Probes type check default false\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\noption name Chip No Progress type check default false\noption name Host Extension Probes type check default false\noption name Cluster Search Policy type combo default Historical var Historical var Legacy\nuciok"<<std::endl;}
       else if(cmd=="isready"){std::lock_guard<std::mutex> output(e.outputMutex);std::cout<<"readyok"<<std::endl;}
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
         if(k=="mode"){
@@ -2790,6 +3031,9 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
             if (val=="Off") e.opt.cluster.policy=sp::Policy::Off;
             else if (val=="Deterministic") e.opt.cluster.policy=sp::Policy::Deterministic;
             else if (val=="Async") e.opt.cluster.policy=sp::Policy::Async;
+        }
+        else if(k=="cluster search policy") {
+            if (val=="Historical" || val=="Legacy") e.opt.cluster.historicalSearch=val=="Historical";
         }
         else if(k=="cluster telemetry") e.opt.clusterDetail=lower(val)=="true";
         else if(k=="cluster seed") e.opt.cluster.seed=std::stoull(val);

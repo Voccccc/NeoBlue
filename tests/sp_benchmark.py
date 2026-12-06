@@ -25,6 +25,8 @@ def run(executable, board, profile, depth, budget, detail=False, extra=None):
             "Cluster Warmup": 30 if profile == "instrumented" else 5,
             "Cluster Probe Width": 1 if profile == "instrumented" else 2,
         }
+        if "Cluster Search Policy" in engine.options:
+            options["Cluster Search Policy"] = "Legacy" if profile == "cluster-legacy" else "Historical"
         options.update(extra or {})
         engine.configure(options)
         result = {"iterations": [], "nodes": [], "chips": []}
@@ -81,6 +83,10 @@ def validate_detail(result):
     assert sum(row["issued"] for row in chips) == summary["chip_jobs"]
     assert all(row["issued"] == row["completed"] + row["cancelled"] + row["aborted"] for row in chips)
     assert nodes[0]["clock_ns"] == summary["virtual_ns"]
+    if "search_jobs" in summary:
+        kinds = ("search", "full_offset", "reduced_offset", "material_threat", "mate_threat")
+        assert sum(row["jobs"] for row in nodes) == sum(summary[f"{kind}_jobs"] for kind in kinds)
+        assert all(summary[f"{kind}_completed"] <= summary[f"{kind}_jobs"] for kind in kinds)
 
 
 def main():
@@ -91,7 +97,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--games", type=int, nargs="+", choices=(2, 5), default=(2, 5))
-    parser.add_argument("--profiles", nargs="+", choices=("serial", "instrumented", "cluster", "async"),
+    parser.add_argument("--profiles", nargs="+", choices=("serial", "instrumented", "cluster", "async", "cluster-legacy"),
                         default=("serial", "instrumented", "cluster", "async"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--smoke", action="store_true")
@@ -110,7 +116,12 @@ def main():
         assert split["simulation"]["root_splits"] > 0
         assert split["simulation"]["worker_returns"] > 0
         assert split["iterations"][-1]["depth"] == 2
+        assert split["simulation"]["search_jobs"] > 0
         assert signature(split) == signature(run(args.engine, board, "cluster", 2, 150_000, extra=settings))
+        previous = run(args.engine, board, "cluster-legacy", 5, 200_000,
+                       extra={"Cluster Warmup": 0})
+        assert previous["simulation"]["full_offset_jobs"] == 0
+        assert previous["simulation"]["reduced_offset_jobs"] == 0
         stopped = run(args.engine, board, "cluster", 10, 150_000, extra={"Cluster Budget ms": 1})
         assert stopped["simulation"]["virtual_ns"] >= 1_000_000
         assert not stopped["iterations"] or stopped["iterations"][-1]["depth"] < 10
@@ -132,7 +143,7 @@ def main():
                 "recorded": recorded.uci(), "history_plies": len(board.move_stack),
                 "published_junior_depth6_host": REFERENCE[key][0][0], "profiles": {}}
         for profile in args.profiles:
-            settings = {"Cluster Warmup": args.warmup} if profile in ("cluster", "async") else {}
+            settings = {"Cluster Warmup": args.warmup} if profile in ("cluster", "async", "cluster-legacy") else {}
             results = [run(args.engine, board, profile, args.depth, args.visits, extra=settings)
                        for _ in range(args.repeats)]
             assert all(signature(result) == signature(results[0]) for result in results)

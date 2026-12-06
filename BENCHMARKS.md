@@ -80,3 +80,17 @@ The comparison enables each option independently and together, with books off an
 Game 5's chip-only arm used 195 fewer physical visits after one shortcut. The combined arms reached the same completed moves as their prior arms and cashed no delayed credit. The experiment increased host evidence without closing the depth gap. A depth-seven independent rook fixture produced matching bounds across five thresholds. At threshold 410 the pruning arm fired seven times and reduced visits from 3,145 to 3,110. All 17 Windows tests passed. With the experiment off, the reconstructed build matched all 260 compatibility replay records from v2.0.0. [Paired traces and fixture](data/structural-search-experiment.json.gz)
 
     python tests/structural_search.py cmake-reference/neoblue.exe --asic cmake-reference/neoblue-asic.exe --jobs 4 --output structural-search.json.gz
+
+## Historical parallel job policy experiment
+
+The matched Junior replays use full move histories, one physical search thread, a 30-node virtual cluster, a four-iteration master warm-up, and a ceiling of iteration 6 or 1.5 million visits. Legacy, Historical deterministic, and seeded Historical asynchronous policies each ran twice. The timing samples are diagnostic. Incomplete iterations can contribute jobs and visits to their final telemetry.
+
+In Game 2 the Legacy policy completed iteration 6. The Historical policy reached the visit cap during iteration 6 and started 165 full-depth offset jobs, of which 95 returned usable results. A supplementary Game 2 run with five master warm-up iterations and a six-million-visit cap completed iteration 6 at 3,737,172 visits. It returned the same move, score and PV as the Legacy run and started 297 full-depth offset jobs. The policies searched different amounts of work under these caps.
+
+On Game 5 the Legacy and Historical deterministic policies finished iterations 5 and 4, respectively. Both returned Qd4. The Historical policy started 38 full-depth offset jobs and completed 20.
+
+Independent tests exercised first-move fail-high, confirmed late fail-high, and expected all-fail-low behavior. An independent scheduler test checked that a mixed evidence wave could report an inconclusive mate probe without counting it as completed. The capped Junior runs primarily expose PV evidence and parallel chip thresholds. The independent fixtures supply coverage for the rarer phases. The 260 cluster-off replay records remained identical to the frozen 2.0 build. All 17 Windows tests passed.
+
+    python tests/sp_benchmark.py cmake-reference/neoblue.exe --profiles cluster-legacy cluster async --depth 6 --visits 1500000 --warmup 4 --repeats 2 --output parallel-search.json
+
+[Raw search and cluster telemetry](data/parallel-search-policy.json.gz)

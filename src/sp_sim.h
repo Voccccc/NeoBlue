@@ -13,8 +13,10 @@ namespace nb::sp {
 using Tick=uint64_t; // Virtual nanoseconds.
 constexpr int MatchNodes=30, MatchChips=16, ChipsPerCard=8;
 enum class Policy { Off, Deterministic, Async };
-enum class Split { Root, Principal, Cut, All };
-enum class Status { Done, Redistribute, Interrupted };
+enum class Split { Root, Principal, Cut, All, PrincipalEvidence, FirstCut, LateCut };
+enum class Job { Search, FullOffset, ReducedOffset, MaterialThreat, MateThreat, Count };
+constexpr size_t JobCount=size_t(Job::Count);
+enum class Status { Done, Redistribute, Interrupted, Inconclusive };
 
 struct Config {
     Policy policy=Policy::Off;
@@ -26,6 +28,7 @@ struct Config {
     Tick network=35000, poll=4000, bus=2000, hostVisit=8000;
     Tick control=2500, upload=500000, budget=0;
     int jitter=20;
+    bool historicalSearch=true;
 };
 
 struct ChipWork {
@@ -54,6 +57,8 @@ struct Stats {
     uint64_t taskCancelled=0, busyDiscarded=0, redistributions=0, ttEntries=0;
     uint64_t chipJobs=0, chipCompleted=0, chipCancelled=0, chipAborted=0, chipReturns=0, chipPositions=0;
     int peakChipBatch=0;
+    uint64_t principalEvidence=0, firstCut=0, lateCut=0, mixedEvidence=0, boundaryWindows=0;
+    std::array<uint64_t,JobCount> started{}, completed{};
 };
 
 struct TaskResult { Status status=Status::Done; size_t ttEntries=0; };
@@ -94,7 +99,9 @@ public:
     Tick duration(const ChipWork& work) const;
     void one(int node,const ChipWork& work);
     void chips(int node,const std::vector<ChipWork>& work,const Poll& poll);
-    void split(Split kind,size_t jobs,int initialBound,const Run& run,const Deliver& deliver);
+    void split(Split kind,size_t jobs,int initialBound,const Run& run,const Deliver& deliver,
+               const std::vector<Job>* types=nullptr);
+    void boundaryWindow() { ++telemetry.boundaryWindows; }
     void report(std::ostream& out,int iteration,bool detail) const;
 };
 

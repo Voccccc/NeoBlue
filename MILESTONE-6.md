@@ -24,9 +24,25 @@ Within a worker, independent null-window edge tests can occupy separate lanes. T
 | Cluster Budget ms | 0 | Optional virtual time limit, checked at the next master search or delivery boundary. Zero disables it. |
 | Cluster Telemetry | false | Include 30 node rows and 480 lane rows after the summary. |
 
-The simulator also uses an estimated 500 μs first-upload cost per active node and a 2.5 μs master or worker message handling cost. The warm-up count, split heuristics, software job limit and service times are reconstructed defaults. The published three node classes guide split classification. The current scheduler runs one active worker split at a time, approximates late-high and offset scheduling with scouts, and drains active worker computations after master cancellation. On-deck work can be dropped before it runs. ASIC cancellation is modeled at the command level. Eager physical probe computation can still consume CPU visits before a virtual cancellation arrives. Master-visible time is event-driven and can overshoot a virtual budget by one committed operation and cancellation drain. Regular GUI clocks, pondering and manual stop keep their wall-clock UCI behavior.
+The simulator also uses an estimated 500 μs first-upload cost per active node and a 2.5 μs master or worker message handling cost. The warm-up count, split heuristics, software job limit and service times are reconstructed defaults. The legacy policy measured below approximates late-high and offset scheduling with scouts. Both policies run one active worker split at a time and drain active worker computations after master cancellation. On-deck work can be dropped before it runs. ASIC cancellation is modeled at the command level. Eager physical probe computation can still consume CPU visits before a virtual cancellation arrives. Master-visible time is event-driven and can overshoot a virtual budget by one committed operation and cancellation drain. Regular GUI clocks, pondering and manual stop keep their wall-clock UCI behavior.
 
 The final sp_summary reports virtual elapsed time, an event digest, split classes, traffic, bound publications, returns, and chip disposition. With Diagnostics enabled, summaries also appear at each completed iteration. sp_node gives virtual host, wait and bus time plus queue and polling activity. sp_chip gives assignments, cancellations, aborted jobs, occupancy, queue time and estimated executed positions. UCI nodes, nps and time continue to describe the physical emulation run.
+
+## Historical search job policy
+
+The cluster defaults to **Cluster Search Policy = Historical** when **Cluster Simulation** is enabled. The **Legacy** setting selects the scout-based policy measured below. The historical policy keeps existing warm-up, worker and chip visit limits, and virtual service times.
+
+| Search situation | Work launched |
+|---|---|
+| Type 1 principal variation | The first move is searched on the master. Full-depth offset tests for its alternatives gather extension evidence, with eligible pass probes in the same worker wave. Normal candidate scouts still use the node's search window. |
+| Type 2 first move fails high | The cutoff starts a wave of reduced-depth offsets and eligible pass probes. A completed alternative can affect the extension grade. |
+| Type 2 later move fails high | Workers scout siblings after the first move. The master verifies a possible cutoff and then issues the reduced-depth evidence wave. |
+| Expected Type 3 all-fail-low | The worker wave starts with all moves, including the first. A challenge goes back to the master. |
+| Wide ASIC window | Separate logical chips probe independent thresholds. The host intersects the returned bounds and keeps a witness from the strongest completed lower bound. Contradictory thresholds return to software. |
+
+The all-fail-low prediction uses inherited search-node roles and can be wrong. Threat probes model a hypothetical pass and require recent forcing play outside check. Main-search bounds come from normal move searches. Evidence jobs neither update main-search transpositions nor generate further extension credit on their own. Offset depth, window width, worker budgets and how waves are separated are reconstructed. This still models one active master split, with eager software evaluation of logical worker events. [IBM parallel search, §6.1](https://www.sjeng.org/ftp/deepblue.pdf#page=16)
+
+UCI `sp_summary` reports workers' started and completed job counts by type, mixed evidence batches, early and late fail-high batches, expected all-fail-low splits and parallel ASIC window waves. These are simulated job counts. IBM's logs do not identify the exact job type or bound for every worker event.
 
 ## Validation
 

@@ -175,15 +175,29 @@ void Machine::chips(int node,const std::vector<ChipWork>& work,const Poll& poll)
     }
 }
 
-void Machine::split(Split kind,size_t jobs,int initialBound,const Run& run,const Deliver& deliver) {
-    if (!jobs || !canSplit()) return;
+void Machine::split(Split kind,size_t jobs,int initialBound,const Run& run,const Deliver& deliver,
+                    const std::vector<Job>* types) {
+    if (!jobs || !canSplit() || (types && types->size()!=jobs)) return;
     activeSplit=true;
     switch (kind) {
     case Split::Root: ++telemetry.root; break;
     case Split::Principal: ++telemetry.principal; break;
     case Split::Cut: ++telemetry.cut; break;
     case Split::All: ++telemetry.all; break;
+    case Split::PrincipalEvidence: ++telemetry.principalEvidence; break;
+    case Split::FirstCut: ++telemetry.firstCut; break;
+    case Split::LateCut: ++telemetry.lateCut; break;
     }
+    if (types) {
+        const bool offsets=std::any_of(types->begin(),types->end(),[](Job job) {
+            return job==Job::FullOffset || job==Job::ReducedOffset;
+        });
+        const bool threats=std::any_of(types->begin(),types->end(),[](Job job) {
+            return job==Job::MaterialThreat || job==Job::MateThreat;
+        });
+        if (offsets && threats) ++telemetry.mixedEvidence;
+    }
+    const auto jobType=[&](size_t index) { return types?(*types)[index]:Job::Search; };
     enum {Start,Finish,Return,Bound};
     struct Message {
         Tick at;
@@ -231,6 +245,7 @@ void Machine::split(Split kind,size_t jobs,int initialBound,const Run& run,const
         if (message.type==Start) {
             node.clock=std::max(node.clock,message.at)+config.control;
             ++node.jobs;
+            ++telemetry.started[size_t(jobType(message.index))];
             node.bound=std::max(node.bound,message.bound);
             message.result=run(message.index,message.node,node.bound);
             message.at=node.clock;
@@ -253,6 +268,7 @@ void Machine::split(Split kind,size_t jobs,int initialBound,const Run& run,const
         } else if (message.type==Return) {
             nodes[0].clock=std::max(now(),message.at)+config.control;
             ++node.returned;
+            if (message.result.status==Status::Done) ++telemetry.completed[size_t(jobType(message.index))];
             if (message.result.status==Status::Redistribute) {
                 ++node.aborted;
                 ++telemetry.redistributions;
@@ -295,7 +311,14 @@ void Machine::report(std::ostream& out,int iteration,bool detail) const {
        <<" obsolete_worker_results="<<s.busyDiscarded<<" worker_returns="<<s.redistributions
        <<" tt_entries="<<s.ttEntries<<" chip_jobs="<<s.chipJobs<<" chip_completed="<<s.chipCompleted
        <<" chip_cancelled="<<s.chipCancelled<<" chip_aborted="<<s.chipAborted
-       <<" chip_returns="<<s.chipReturns<<" chip_positions="<<s.chipPositions<<" peak_chip_batch="<<s.peakChipBatch<<'\n';
+       <<" chip_returns="<<s.chipReturns<<" chip_positions="<<s.chipPositions<<" peak_chip_batch="<<s.peakChipBatch
+       <<" pv_evidence_batches="<<s.principalEvidence<<" first_fail_high_batches="<<s.firstCut
+       <<" late_fail_high_batches="<<s.lateCut<<" mixed_evidence_batches="<<s.mixedEvidence
+       <<" pv_boundary_windows="<<s.boundaryWindows;
+    constexpr const char* labels[]{"search","full_offset","reduced_offset","material_threat","mate_threat"};
+    for (size_t i=0;i<JobCount;++i)
+        out<<' '<<labels[i]<<"_jobs="<<s.started[i]<<' '<<labels[i]<<"_completed="<<s.completed[i];
+    out<<'\n';
     if (!detail) return;
     for (int i=0;i<config.nodes;++i) {
         const auto& n=nodes[i];
@@ -339,6 +362,15 @@ bool selfTest() {
     m.split(Split::Cut,120,0,[&](size_t,int node,int){m.visit(node,1);return TaskResult{};},
             [](size_t,int,TaskResult){return Decision{false,{}};});
     if (!m.stats().taskCancelled || !m.stats().busyDiscarded) return false;
+    const std::vector<Job> evidence{Job::FullOffset,Job::MaterialThreat,Job::MateThreat};
+    m.split(Split::PrincipalEvidence,evidence.size(),0,[&](size_t index,int node,int) {
+        m.one(node,quiet);
+        return TaskResult{index==2?Status::Inconclusive:Status::Done,0};
+    },[](size_t,int,TaskResult){return Decision{};},&evidence);
+    if (m.stats().principalEvidence!=1 || m.stats().mixedEvidence!=1 ||
+        m.stats().started[size_t(Job::MateThreat)]!=1 || m.stats().completed[size_t(Job::MateThreat)]!=0 ||
+        m.stats().completed[size_t(Job::FullOffset)]!=1 ||
+        m.stats().completed[size_t(Job::MaterialThreat)]!=1) return false;
     config.policy=Policy::Async;
     const auto a=test(config).stats().digest;
     if (a!=test(config).stats().digest) return false;
