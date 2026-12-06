@@ -518,9 +518,12 @@ def ibm_log_overlap(path, rows):
 
 def behavior_checks(engine, args):
     # Independent rule/endgame fixtures, with no played match moves as targets.
+    underpromotion_score = {"mate_sign": 1}
+    if engine_options(engine, args).get("Historical Endgames"):
+        underpromotion_score["theoretical_cp"] = 20000
     cases = [
         ("rook underpromotion avoids stalemate", "8/k1P5/2K5/8/8/8/8/8 w - - 0 1", [],
-         "c7c8r", {"mate_sign": 1}),
+         "c7c8r", underpromotion_score),
         ("queen mate in one", "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1", [], None, {"mate": 1}),
         ("rook-pawn fortress", "k7/P7/K7/8/8/8/8/8 w - - 0 1", [], None, {"cp": 0}),
         ("quiet threefold claim", "7k/8/8/8/8/8/4Q3/K7 w - - 0 1",
@@ -535,7 +538,8 @@ def behavior_checks(engine, args):
         row = result["iterations"].get(1, {})
         score = row.get("score") or {}
         if "mate_sign" in expected:
-            score_ok = score.get("mate", 0) > 0
+            score_ok = (score.get("mate", 0) > 0
+                        or ("theoretical_cp" in expected and score.get("cp") == expected["theoretical_cp"]))
         else:
             score_ok = score == expected
         checks.append({"name": name, "initial_fen": fen, "history": history,

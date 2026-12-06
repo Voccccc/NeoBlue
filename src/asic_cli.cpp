@@ -2,6 +2,7 @@
 #include <iostream>
 #include "asic.h"
 #include "chip_model.h"
+#include "endgame_book.h"
 
 namespace nb::asic { bool selfTest(); }
 
@@ -92,6 +93,7 @@ void report(const asic::Result& result) {
               << " pawn_ext=" << c.pawnExtensions << " hung_ext=" << c.hungExtensions
               << " offsets=" << c.offsetTests << " root_ext=" << c.rootExtensions << " rom=" << c.romHits
               << " rom_wins=" << c.romWins;
+    if (c.fortressDraws) std::cout<<" fortress_draws="<<c.fortressDraws;
     if (result.ordered) {
         const auto words=score_words::words(result.threshold);
         std::cout << " threshold_primary=" << words.primary << " threshold_secondary=" << words.secondary;
@@ -111,6 +113,7 @@ int main(int argc, char** argv) {
     board.setFen(Start);
     Move previous;
     std::optional<chip_eval::Image> image(std::in_place,board,EvalParams{});
+    EndgameBook endgames;
     std::string line;
     while (std::getline(std::cin,line)) {
         std::istringstream in(line);
@@ -131,6 +134,12 @@ int main(int argc, char** argv) {
             std::cout << "ok checksum=" << image->checksum << std::endl;
         } else if (op=="config") {
             image->dump(std::cout);
+        } else if (op=="endgames") {
+            std::string path;
+            std::getline(in>>std::ws,path);
+            if (path.empty()) endgames=EndgameBook{};
+            else if (!endgames.load(path)) { std::cout<<"error invalid_endgames"<<std::endl; continue; }
+            std::cout<<"ok endgames="<<endgames.size()<<std::endl;
         } else if (op=="reg" || op=="ram") {
             std::string family,bankText,indexText,valueText,extra;
             int bank,index=0;
@@ -156,6 +165,7 @@ int main(int argc, char** argv) {
         } else if (op=="probe") {
             asic::Command request;
             request.previous=previous;
+            request.endgames=endgames.size()?&endgames:nullptr;
             if (!readProbe(in,request)) { std::cout << "error invalid_probe" << std::endl; continue; }
             report(asic::execute(board,*image,request));
         } else std::cout << "error unknown_command" << std::endl;

@@ -1,5 +1,6 @@
 #include "asic.h"
 #include "chip_model.h"
+#include "endgame_book.h"
 #include "three_piece.h"
 
 namespace nb::asic {
@@ -262,7 +263,12 @@ class Search {
             return draw(board,repeated.distance)>=threshold;
         }
         if (controls.rom) {
-            if (const auto win=pawnRom(board)) {
+            if (command.endgames && command.endgames->chipDraw(board)) {
+                ++result.counts.romHits;
+                ++result.counts.fortressDraws;
+                return draw(board)>=threshold;
+            }
+            if (const auto win=controls.kpkRom?pawnRom(board):std::nullopt) {
                 ++result.counts.romHits;
                 if (!win->distance) return draw(board)>=threshold;
                 ++result.counts.romWins;

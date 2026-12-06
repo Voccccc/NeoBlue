@@ -155,3 +155,19 @@ Enable **Chip No Progress** with the functional ASIC to test the reconstructed l
 Enable **Historical Evaluation Interactions** to route rook-file pressure into king safety. The evaluator weighs the current king position alongside available castling destinations and scales the blend by remaining material. Full move histories preserve the castling directions that the rook-file table uses. The `eval` breakdown reports `rook_king_pressure` separately.
 
 Enable **Historical Two Part Scores** to use the reconstructed host and ASIC with a primary score and a tie-break. UCI reports a draw as `score cp 0`. Enable **Diagnostics** to see both words in `info string score_words`. **Draw Preference** sets whether the root side seeks (`1`) or avoids (`-1`) repetition. The default (`0`) estimates the preference from the position. Both historical options are opt-in. [Evidence](RESEARCH.md#evaluation-interactions-and-two-part-scores) · [Benchmarks](BENCHMARKS.md#evaluation-and-score-experiment)
+
+### Endgame knowledge
+
+Enable **Historical Endgames** to load the bundled endgame pack. Set **Endgame File** to the full path of `data/period-endgames.nbe` if the GUI launches NeoBlue outside its install directory. This activates the reconstructed host and two-part scores. **Host Endgame Probes** can be disabled to measure the chip's draw assertions alone. Diagnostics report host cutoffs and chip draws separately. The standalone chip accepts `endgames <path>`, and `rom 0` on a probe bypasses the ROM. [Data coverage and sources](RESEARCH.md#endgame-databases-and-chip-roms)
+
+### Pregame opening review
+
+Set **BookFile** to `data/period-reviewed-repertoire.book` to use the checked repertoire. The existing **Extended Book File** supplies statistical decisions where the selected repertoire is silent, and **Book Override File** takes priority. In historical match mode, select these files before the first playing search of each game.
+
+Run the pregame review on any curated NeoBlue book with Python and python-chess. The report records each candidate's search result and the gap to the unrestricted leader. Only completed searches inside the configured margin enter the exported repertoire.
+
+```text
+python tools/prepare_opening.py cmake-endgame/neoblue.exe data/period-theory-repertoire.book --depth 4 --nodes 180000 --margin 35 --report opening-review.json --approved-book reviewed.book
+```
+
+[Opening and endgame benchmark](BENCHMARKS.md#pregame-review-and-endgame-knowledge)

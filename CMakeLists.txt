@@ -2,9 +2,10 @@ cmake_minimum_required(VERSION 3.16)
 project(neoblue VERSION 2.0.0 LANGUAGES CXX)
 
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/data)
-foreach(book period-repertoire period-theory-repertoire period-gm-extended)
+foreach(book period-repertoire period-theory-repertoire period-gm-extended period-reviewed-repertoire)
   configure_file(data/${book}.book ${CMAKE_BINARY_DIR}/data/${book}.book COPYONLY)
 endforeach()
+configure_file(data/period-endgames.nbe ${CMAKE_BINARY_DIR}/data/period-endgames.nbe COPYONLY)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,10 +40,12 @@ install(FILES README.md LICENSE RELEASE.md RESEARCH.md ROADMAP.md FIDELITY.md BE
               MILESTONE-5.md MILESTONE-6.md MILESTONE-7.md MILESTONE-8.md DESTINATION .)
 install(DIRECTORY docs/ DESTINATION docs)
 install(FILES data/period-repertoire.book data/period-theory-repertoire.book
-              data/period-gm-extended.book data/neoblue-2.0-profiles.json
-              data/milestone-8-calibration.json.gz DESTINATION data)
+              data/period-gm-extended.book data/period-reviewed-repertoire.book data/neoblue-2.0-profiles.json
+              data/milestone-8-calibration.json.gz data/period-endgames.nbe
+              data/period-endgames.json data/endgame-opening-validation.json.gz DESTINATION data)
 install(FILES tools/research.py tests/accuracy_benchmark.py tests/evaluation_benchmark.py
-              tests/deep_blue_traces.py tests/match_controller_replay.py tests/sp_benchmark.py DESTINATION research)
+              tests/deep_blue_traces.py tests/match_controller_replay.py tests/sp_benchmark.py
+              tools/build_endgame_pack.py tools/prepare_opening.py DESTINATION research)
 install(FILES data/ibm-1997-history.json.gz data/ibm-junior-depths.json data/ibm-1997-archive.json
               data/ibm-book-decisions.json data/ibm-match-log-excerpts.json
               data/kasparov-deep-blue-1997.pgn data/kasparov-deep-blue-1996.pgn
@@ -60,12 +63,18 @@ add_test(NAME asic_core COMMAND neoblue-asic --self-test)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME asic_protocol COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/asic_protocol.py $<TARGET_FILE:neoblue-asic>)
+  add_test(NAME endgame_knowledge COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/endgame_knowledge.py
+    $<TARGET_FILE:neoblue> $<TARGET_FILE:neoblue-asic> ${CMAKE_CURRENT_SOURCE_DIR}/data/period-endgames.nbe)
+  set_tests_properties(endgame_knowledge PROPERTIES TIMEOUT 30)
   add_test(NAME chip_evaluation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/chip_evaluation.py $<TARGET_FILE:neoblue>)
   add_test(NAME uci_protocol COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/uci_smoke.py $<TARGET_FILE:neoblue>)
   add_test(NAME deterministic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/determinism.py $<TARGET_FILE:neoblue>)
   add_test(NAME match_controller_protocol COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/match_controller_protocol.py $<TARGET_FILE:neoblue>)
   add_test(NAME sp_protocol COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/sp_benchmark.py $<TARGET_FILE:neoblue> --smoke)
   add_test(NAME opening_import COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/opening_import.py)
+  add_test(NAME opening_preparation COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/opening_preparation.py $<TARGET_FILE:neoblue>)
+  set_tests_properties(opening_preparation PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 100)
   add_test(NAME accuracy_benchmark COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/accuracy_benchmark.py $<TARGET_FILE:neoblue>
     --reference-games --stride 260 --depths 1 2 --score-depth 2 --rank-depth 1 --repeat

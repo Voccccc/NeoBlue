@@ -26,6 +26,7 @@
 #include "three_piece.h"
 #include "chip_model.h"
 #include "asic.h"
+#include "endgame_book.h"
 #include "host_search.h"
 #include "sp_sim.h"
 #include "match_controller.h"
@@ -65,11 +66,14 @@ struct Options {
     int threads=1, hashMB=64, moveOverhead=30, maxDepth=20;
     uint64_t detNodes=300000, throughput=0;
     std::string extendedBookFile, bookOverrideFile;
+    std::string endgameFile="data/period-endgames.nbe";
+    const EndgameBook* endgames=nullptr;
     EvalParams eval;
     ChipOptions chip;
     bool historicalExtensions = true;
     bool historicalDraws = true, twoPartScores=false;
     bool threePieceEndgames = true;
+    bool historicalEndgames=false, hostEndgameProbes=true;
     bool rootEvaluation = true;
     bool chipEvaluation = false;
     bool asicEmulator = false;
@@ -325,7 +329,7 @@ struct Shared {
     host::Trace<MAX_PLY> hostTrace;
     std::atomic<uint64_t> workerTtImports{0};
     std::atomic<uint64_t> dispatchJobs{0}, dispatchBoundRaises{0};
-    std::atomic<uint64_t> nearDraws{0}, endgameHits{0};
+    std::atomic<uint64_t> nearDraws{0}, endgameHits{0}, hostEndgameHits{0}, fortressDraws{0};
     std::atomic<int> maxPly{0}, maxHostPly{0}, iterationMaxPly{0};
     std::atomic<int> rootResearches{0};
     std::atomic<bool> rootDropped{false}, timedOut{false}, panicUsed{false};
@@ -632,7 +636,7 @@ public:
         return opt.threePieceEndgames && b.nonKingCount == 1 && !b.castle;
     }
 
-    std::optional<int> endgameValue(const Board& b, int ply) {
+    std::optional<int> endgameValue(const Board& b,int ply,bool countHit=true) {
         if (!endgameEligible(b)) return std::nullopt;
         for (int square = 0; square < 128; ++square) {
             if (square & 0x88) { square += 7; continue; }
@@ -652,7 +656,7 @@ public:
                                                 normalized(square), b.side == strong);
             // Near the 50-move limit, leave uncertain pawn-reset lines to search.
             if (distance && b.half + distance - 1 > 100) return std::nullopt;
-            shared->endgameHits.fetch_add(1, std::memory_order_relaxed);
+            if (countHit) ++shared->endgameHits;
             if (!distance) return drawValue(b);
             if (opt.twoPartScores && chipImage)
                 return score_words::theoretical(b.side==strong?1:-1,chip_eval::positionalScore(b,*chipImage));
@@ -887,11 +891,13 @@ public:
         else request.threshold=asicThreshold(threshold);
         request.plyBase=ply;
         request.previous=previous;
+        request.endgames=opt.endgames;
         if (job.remaining>0) request.nodeLimit=uint64_t(job.remaining);
         auto& c=request.controls;
         c.matingChecks=chipChecks().mating;
         c.singularChecks=chipChecks().singular;
-        c.rom=opt.threePieceEndgames;
+        c.rom=opt.threePieceEndgames || opt.endgames;
+        c.kpkRom=opt.threePieceEndgames;
         c.drawTies=opt.historicalDraws;
         c.repeatMatches=job.ignoreRepetition?0:1;
         c.nearRepetition=opt.historicalDraws && opt.chip.repetitionLookahead;
@@ -928,6 +934,7 @@ public:
         shared->chipCaptureMode+=answer.counts.captureMode;
         shared->nearDraws+=answer.counts.nearRepeats;
         shared->endgameHits+=answer.counts.romHits;
+        shared->fortressDraws+=answer.counts.fortressDraws;
         if (machine) {
             const auto status=answer.complete()?sp::Status::Done:answer.state==asic::State::Cancelled
                 ?sp::Status::Interrupted:sp::Status::Redistribute;
@@ -1362,6 +1369,36 @@ public:
         }
         const uint64_t position=board.hash();
         const uint64_t context=host::context(board);
+        if (!auxiliarySearch && opt.endgames && opt.hostEndgameProbes) {
+            const auto outcome=opt.endgames->probe(board);
+            const auto threePiece=endgameValue(board,ply,false);
+            if (threePiece || outcome!=EndgameBook::Outcome::Unknown) {
+                const int repeated=repetitionDistance(board,board.repetitionHash(),ply);
+                std::vector<Move> legal;
+                board.legal(legal,true);
+                int score;
+                const bool terminal=legal.empty() || board.half>=100 || repeated;
+                if (legal.empty() && board.inCheck(board.side)) score=-MATE+ply;
+                else if (terminal) score=drawValue(board,repeated);
+                else if (threePiece) score=*threePiece;
+                else if (outcome==EndgameBook::Outcome::Draw) score=drawValue(board);
+                else {
+                    const int side=outcome==EndgameBook::Outcome::Win?1:-1;
+                    score=score_words::theoretical(side,chip_eval::positionalScore(board,*chipImage));
+                }
+                if (terminal || depth<=0 || score<=alpha || score>=beta) {
+                    countNode(shared->hostNodes,ply);
+                    ++trace.software[ply];
+                    raiseMax(shared->maxHostPly,ply);
+                    raiseMax(trace.mainCombined,ply);
+                    if (!terminal) {
+                        ++shared->hostEndgameHits;
+                        ++shared->endgameHits;
+                    }
+                    return score;
+                }
+            }
+        }
         if (!resplit && (depth<=host::ChipDepth || ply>=cap)) {
             if (!auxiliarySearch) raiseMax(shared->maxHostPly,ply);
             if (!auxiliarySearch && depth>host::ChipDepth) ++trace.depthCaps;
@@ -1833,6 +1870,8 @@ public:
 
 struct Engine {
     Options opt; Board pos; BookData book;bool bookLoaded=false;std::thread worker; Shared* active=nullptr; std::mutex stateMutex;
+    EndgameBook endgameBook;
+    bool endgameLoaded=false;
     std::mutex outputMutex;
     static constexpr const char* StartFen="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
     match::Controller matchState;
@@ -1996,6 +2035,17 @@ struct Engine {
         }
         return &book;
     }
+    const EndgameBook* endgameData() {
+        if (!opt.historicalEndgames) return nullptr;
+        if (!endgameLoaded) {
+            endgameBook=EndgameBook{};
+            endgameLoaded=true;
+            endgameBook.load(opt.endgameFile);
+        }
+        if (opt.diagnostics)
+            std::cout<<"info string endgame_pack records="<<endgameBook.size()<<std::endl;
+        return endgameBook.size()?&endgameBook:nullptr;
+    }
     BookData::Decision bookMove(Board& board) {
         const auto* db = bookData();
         if (!db) return {};
@@ -2131,8 +2181,9 @@ struct Engine {
             else if (opt.mode == "1997") maxd = 10;
         }
         const BookData* searchBook=bookData();
+        const EndgameBook* searchEndgames=endgameData();
         {std::lock_guard<std::mutex> lock(stateMutex); active=s;}
-        worker=std::thread([this,root,rootPosition,s,maxd,sh,searchmoves,searchBook,decision,ponder](){
+        worker=std::thread([this,root,rootPosition,s,maxd,sh,searchmoves,searchBook,searchEndgames,decision,ponder](){
             if (!decision.move.empty()) {
                 s->waitForPonderRelease();
                 Board board=root;
@@ -2159,6 +2210,8 @@ struct Engine {
             }
             Board b=root;
             Options workerOpt=opt;
+            workerOpt.endgames=searchEndgames;
+            workerOpt.twoPartScores|=bool(searchEndgames);
             std::optional<sp::Machine> cluster;
             if (opt.cluster.policy!=sp::Policy::Off) cluster.emplace(opt.cluster);
             const int threadCount=cluster || opt.mode=="Deterministic"?1:std::max(1,opt.threads);
@@ -2430,6 +2483,9 @@ struct Engine {
                     std::cout<<"info string score_words depth="<<d<<" primary="<<pair.primary
                              <<" secondary="<<pair.secondary<<'\n';
                 }
+                if (opt.diagnostics && searchEndgames)
+                    std::cout<<"info string endgame_knowledge depth="<<d<<" host_cutoffs="<<s->hostEndgameHits.load()
+                             <<" chip_draws="<<s->fortressDraws.load()<<'\n';
                 if (opt.diagnostics)
                     std::cout << "info string trace depth=" << d << " host_search_nodes=" << s->hostNodes.load()
                               << " chip_tail_search_nodes=" << s->chipNodes.load() << " chip_probes=" << s->chipProbes.load()
@@ -3038,7 +3094,7 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\noption name Chip No Progress type check default false\noption name Host Extension Probes type check default false\noption name Cluster Search Policy type combo default Historical var Historical var Legacy\noption name Historical Evaluation Interactions type check default false\noption name Historical Two Part Scores type check default false\noption name Draw Preference type spin default 0 min -1 max 1\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\noption name Chip No Progress type check default false\noption name Host Extension Probes type check default false\noption name Cluster Search Policy type combo default Historical var Historical var Legacy\noption name Historical Evaluation Interactions type check default false\noption name Historical Two Part Scores type check default false\noption name Draw Preference type spin default 0 min -1 max 1\noption name Historical Endgames type check default false\noption name Host Endgame Probes type check default true\noption name Endgame File type string default data/period-endgames.nbe\nuciok"<<std::endl;}
       else if(cmd=="isready"){std::lock_guard<std::mutex> output(e.outputMutex);std::cout<<"readyok"<<std::endl;}
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
         if(k=="mode"){
@@ -3058,6 +3114,9 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
         else if(k=="host extension probes") e.opt.hostExtensionProbes=lower(val)=="true";
         else if(k=="historical evaluation interactions") e.opt.eval.historicalInteractions=lower(val)=="true";
         else if(k=="historical two part scores") e.opt.twoPartScores=lower(val)=="true";
+        else if(k=="historical endgames") e.opt.historicalEndgames=lower(val)=="true";
+        else if(k=="host endgame probes") e.opt.hostEndgameProbes=lower(val)=="true";
+        else if(k=="endgame file") { e.opt.endgameFile=val; e.endgameLoaded=false; }
         else if(k=="draw preference") e.opt.eval.drawPreference=std::clamp(std::stoi(val),-1,1);
         else if(k=="host competitiveness") e.opt.hostCompetitiveness=std::clamp(std::stoi(val),16,48);
         else if(k=="host credit percent") e.opt.hostCreditPercent=std::clamp(std::stoi(val),75,125);

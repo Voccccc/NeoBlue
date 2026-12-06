@@ -5,6 +5,7 @@
 #include "chess_position.h"
 
 namespace nb {
+class EndgameBook;
 namespace chip_eval { class Image; }
 namespace asic {
 
@@ -26,7 +27,7 @@ struct Controls {
     int extensionMask=PawnSeventh;
     int repeatMatches=1;
     bool nearRepetition=true, rules=true, rom=true, ignoreStalemate=false;
-    bool noProgress=false, drawTies=true;
+    bool noProgress=false, drawTies=true, kpkRom=true;
 };
 
 struct Command {
@@ -36,6 +37,7 @@ struct Command {
     uint64_t nodeLimit=0;
     std::optional<int> offsetThreshold;
     std::optional<int> orderedThreshold;
+    const EndgameBook* endgames=nullptr;
     Move previous;
     Controls controls;
 };
@@ -44,7 +46,7 @@ struct Counts {
     uint64_t full=0, quiescence=0, fast=0, slow=0, fastDecisions=0, cutoffs=0;
     uint64_t mating=0, singular=0, exactRepeats=0, nearRepeats=0, captureMode=0, attackMode=0;
     uint64_t pawnExtensions=0, hungExtensions=0, offsetTests=0, rootExtensions=0, romHits=0, romWins=0;
-    uint64_t noProgress=0;
+    uint64_t noProgress=0, fortressDraws=0;
     int maximumPly=0;
     uint64_t nodes() const { return full+quiescence; }
 };

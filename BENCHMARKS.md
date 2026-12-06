@@ -109,6 +109,14 @@ Reproduce the static comparison with `python tests/evaluation_benchmark.py cmake
 python tests/accuracy_benchmark.py cmake-reference/neoblue.exe --stride 1 --depths 3 --score-depth 0 --rank-depth 0 --book-through 0 --nodes 180000 --trace-nodes 1 --match-log-nodes 0 --hash 4 --option "Reconstructed Host=true" --option "Chip Evaluation=true" --option "Historical Evaluation Interactions=true" --option "Historical Two Part Scores=true" --output experiment.json
 ```
 
+## Pregame review and endgame knowledge
+
+The pregame tool checked 98 candidate moves across the 79 positions in the independent period-theory book. At depth 4 with a 180,000-visit cap and a 35 cp review margin, it approved 83, flagged 11 for review and excluded 4 whose searches did not reach depth 4. Both the reviewed and unreviewed books, each paired with the statistical book, matched 35 of 72 turns through move 12. Game 2 move 4 still played `Ba4`, with the decision switching from the curated book to automatic statistical selection. The paired book-off control matched 22 of those 72 turns. [Validation records](data/endgame-opening-validation.json.gz)
+
+The endgame pack contains 444,433 position records after color and file reflection, including 215,432 chip draw assertions. Independent tests cover the three added chip families, symmetry, controls, separate host and chip outcomes, a decisive lookup after a pawn reset, and the fifty-move guard. A three-piece probe after promotion selects `c8=R` and reports the known win through the two-part score. A checkmate already reached remains a UCI mate score. [Pack manifest](data/period-endgames.json) · [Endgame protocol test](tests/endgame_knowledge.py)
+
+The depth-3 book-off rematch replay with historical endgame knowledge reproduced the preceding paired-score profile on all 260 records. Both completed 254 positions and matched 88 reported moves. The shallow replay reached no positions that activated an endgame lookup, including in Game 4. With both new features off, all 260 default replay records again matched the frozen v2.0 build. All 19 Windows tests passed.
+
     python tests/sp_benchmark.py cmake-reference/neoblue.exe --profiles cluster-legacy cluster async --depth 6 --visits 1500000 --warmup 4 --repeats 2 --output parallel-search.json
 
 [Raw search and cluster telemetry](data/parallel-search-policy.json.gz)
