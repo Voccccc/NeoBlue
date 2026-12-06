@@ -63,3 +63,7 @@ The paired search benchmark holds the book, host and ASIC algorithms fixed and t
 ## Milestone 7 historical match controller
 
 Replayed all six games with isolated FENs, complete move histories, persistent state, historical clocks, recorded ponder credit, and deterministic cluster scheduling. Full history changed four of 260 choices. At the same search limit, persisting the controller changed zero choices, clock limits changed 80, ponder credit changed 21, and cluster scheduling changed 113. The compact cap left both profiles without a completed iteration on 97 of the scheduling changes. A separate book-enabled run matched eight of nine direct book choices. The default profile matched all 260 frozen Milestone 6 records. [Method and limits](MILESTONE-7.md) · [Paired data](data/milestone-7-match.json.gz)
+
+## Milestone 8 inverse reconstruction
+
+The capped training sweep favored a 24 cp fast-filter window, with penalized loss 0.49984 against 0.52458. Games 5–6 reversed that ordering. The full two-game holdout scored 23/68 on the prior and 21/68 on both fitted alternatives. The release retains the prior and distributes the two alternatives for research. Default replay matched the frozen result at all 260 positions. [Method and variance](MILESTONE-8.md) · [Calibration data](data/milestone-8-calibration.json.gz)

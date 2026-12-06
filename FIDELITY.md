@@ -16,3 +16,7 @@
 | Original feature weights and repertoire choices | Unrecovered | No historical settings inferred from exact-move agreement. IBM's published logs are recovered for all six games. They expose some clock, book and scheduling decisions without supplying the complete machine state. |
 
 [Evidence and audit](RESEARCH.md) · [Detailed implementation notes](docs/fidelity.md)
+
+## Calibration status
+
+NeoBlue 2.0 preserves verified mechanics and exposes estimated parameters explicitly. The 24 cp filter passed the training threshold and failed the held-out gate. Selected variants remain research profiles, with no change to the reconstructed or compatibility priors. The evidence does not identify a unique set of evaluation, extension, ordering or scheduling values. [Milestone 8](MILESTONE-8.md)

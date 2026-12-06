@@ -27,13 +27,13 @@ struct Credit {
 struct CreditSignals {
     int competitive=0, threat=0;
     bool absolute=false, influence=false, checkEvasion=false, passedPawn=false;
-    int quarters(int remaining) const {
+    int quarters(int remaining,int percent=100) const {
         if (absolute) return Limit;
         const int forced=competitive>=1 && competitive<=3 ? 5-competitive : 0;
         const int domain=int(checkEvasion)+int(passedPawn);
         const int base=forced+threat+int(influence)+domain;
         // Depth dependence is documented. This weighting curve is reconstructed.
-        return (base*std::min(8,std::max(4,remaining))+4)/8;
+        return (base*std::min(8,std::max(4,remaining))*percent+400)/800;
     }
 };
 

@@ -23,12 +23,12 @@ inline int periodAward(int move) {
 
 struct Targets { int normal=-1, hard=-1, moves=0, reserve=0; };
 
-inline Targets allocate(int balance,int move,int moves,int overhead,bool fitted) {
+inline Targets allocate(int balance,int move,int moves,int overhead,bool fitted,int reservePercent=100) {
     if (balance<0) return {};
     if (moves<=0) moves=movesRemaining(move);
     const int reserveSeconds=move<=13?900:move<=20?1050:move<=40?1500:move<=60?1650:0;
     const int reserve=fitted && movesRemaining(move)
-        ? std::min(balance/2,reserveSeconds*1000) : balance/10;
+        ? std::min(balance/2,reserveSeconds*10*reservePercent) : balance/10;
     const int available=std::max(1,balance-overhead);
     const int plan=moves?moves:30;
     const int normal=std::clamp((balance-reserve)/plan-overhead,1,available);

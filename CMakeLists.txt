@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(neoblue VERSION 0.1 LANGUAGES CXX)
+project(neoblue VERSION 2.0.0 LANGUAGES CXX)
 
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/data)
 foreach(book period-repertoire period-theory-repertoire period-gm-extended)
@@ -12,6 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(neoblue_asic STATIC src/asic.cpp)
 add_executable(neoblue src/main.cpp src/sp_sim.cpp)
+target_compile_definitions(neoblue PRIVATE NEOBLUE_VERSION="${PROJECT_VERSION}")
 add_executable(neoblue-asic src/asic_cli.cpp tests/asic_core.cpp)
 target_include_directories(neoblue_asic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 foreach(target neoblue_asic neoblue neoblue-asic)
@@ -24,6 +25,28 @@ endforeach()
 find_package(Threads REQUIRED)
 target_link_libraries(neoblue PRIVATE neoblue_asic Threads::Threads)
 target_link_libraries(neoblue-asic PRIVATE neoblue_asic)
+
+install(TARGETS neoblue neoblue-asic RUNTIME DESTINATION .)
+if(WIN32 AND MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  get_filename_component(compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  if(EXISTS "${compiler_bin}/libc++.dll" AND EXISTS "${compiler_bin}/libunwind.dll")
+    install(FILES "${compiler_bin}/libc++.dll" "${compiler_bin}/libunwind.dll" DESTINATION .)
+    install(FILES "${compiler_bin}/../LICENSE.TXT" DESTINATION . RENAME LICENSE-LLVM.txt OPTIONAL)
+  endif()
+endif()
+install(FILES README.md LICENSE RELEASE.md RESEARCH.md ROADMAP.md FIDELITY.md BENCHMARKS.md
+              MILESTONE-1.md MILESTONE-2.md MILESTONE-3.md MILESTONE-4.md
+              MILESTONE-5.md MILESTONE-6.md MILESTONE-7.md MILESTONE-8.md DESTINATION .)
+install(DIRECTORY docs/ DESTINATION docs)
+install(FILES data/period-repertoire.book data/period-theory-repertoire.book
+              data/period-gm-extended.book data/neoblue-2.0-profiles.json
+              data/milestone-8-calibration.json.gz DESTINATION data)
+install(FILES tools/research.py tests/accuracy_benchmark.py tests/evaluation_benchmark.py
+              tests/deep_blue_traces.py tests/match_controller_replay.py tests/sp_benchmark.py DESTINATION research)
+install(FILES data/ibm-1997-history.json.gz data/ibm-junior-depths.json data/ibm-1997-archive.json
+              data/ibm-book-decisions.json data/ibm-match-log-excerpts.json
+              data/kasparov-deep-blue-1997.pgn data/kasparov-deep-blue-1996.pgn
+              data/deep-blue-jr-1997.pgn data/deep-blue-prototype-1995.pgn DESTINATION data)
 
 enable_testing()
 add_test(NAME sp_scheduler COMMAND neoblue --sp-suite)

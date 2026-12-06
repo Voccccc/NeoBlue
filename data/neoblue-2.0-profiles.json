@@ -1,0 +1,130 @@
+{
+  "version": "2.0.0",
+  "profiles": {
+    "compatibility": {
+      "status": "release default",
+      "options": {
+        "King Shelter": 9,
+        "King Attack": 5,
+        "Rook Open File": 16,
+        "Mobility": 2,
+        "Chip Fast Window": 0,
+        "Host Competitiveness": 32,
+        "Host Credit Percent": 100,
+        "Host Reverse Quiet Order": false,
+        "Clock Reserve Percent": 100,
+        "Cluster Network us": 35,
+        "Cluster Poll us": 4,
+        "Cluster Simulation": "Off",
+        "Historical Match": false,
+        "Mode": "1997",
+        "OwnBook": true,
+        "Diagnostics": false,
+        "Hash": 64,
+        "Reconstructed Host": false,
+        "Chip Evaluation": false,
+        "Experimental ASIC": false
+      }
+    },
+    "reconstructed-prior": {
+      "status": "recommended starting point for reproduction",
+      "options": {
+        "King Shelter": 9,
+        "King Attack": 5,
+        "Rook Open File": 16,
+        "Mobility": 2,
+        "Chip Fast Window": 0,
+        "Host Competitiveness": 32,
+        "Host Credit Percent": 100,
+        "Host Reverse Quiet Order": false,
+        "Clock Reserve Percent": 100,
+        "Cluster Network us": 35,
+        "Cluster Poll us": 4,
+        "Cluster Simulation": "Off",
+        "Historical Match": false,
+        "Mode": "Deterministic",
+        "OwnBook": false,
+        "Diagnostics": true,
+        "Hash": 4,
+        "Reconstructed Host": true,
+        "Chip Evaluation": true,
+        "Experimental ASIC": true
+      }
+    },
+    "historical-match": {
+      "status": "prior parameters with documented match controls and virtual topology",
+      "options": {
+        "King Shelter": 9,
+        "King Attack": 5,
+        "Rook Open File": 16,
+        "Mobility": 2,
+        "Chip Fast Window": 0,
+        "Host Competitiveness": 32,
+        "Host Credit Percent": 100,
+        "Host Reverse Quiet Order": false,
+        "Clock Reserve Percent": 100,
+        "Cluster Network us": 35,
+        "Cluster Poll us": 4,
+        "Cluster Simulation": "Deterministic",
+        "Historical Match": true,
+        "Mode": "1997",
+        "OwnBook": true,
+        "Diagnostics": true,
+        "Hash": 64,
+        "Reconstructed Host": true,
+        "Chip Evaluation": true,
+        "Experimental ASIC": true
+      }
+    },
+    "fast-filter-24": {
+      "status": "training winner, failed deployment gate",
+      "options": {
+        "King Shelter": 9,
+        "King Attack": 5,
+        "Rook Open File": 16,
+        "Mobility": 2,
+        "Chip Fast Window": 24,
+        "Host Competitiveness": 32,
+        "Host Credit Percent": 100,
+        "Host Reverse Quiet Order": false,
+        "Clock Reserve Percent": 100,
+        "Cluster Network us": 35,
+        "Cluster Poll us": 4,
+        "Cluster Simulation": "Off",
+        "Historical Match": false,
+        "Mode": "Deterministic",
+        "OwnBook": false,
+        "Diagnostics": true,
+        "Hash": 4,
+        "Reconstructed Host": true,
+        "Chip Evaluation": true,
+        "Experimental ASIC": true
+      }
+    },
+    "fast-filter-24-low-attack": {
+      "status": "alternative fitted hypothesis, research only",
+      "options": {
+        "King Shelter": 9,
+        "King Attack": 3,
+        "Rook Open File": 16,
+        "Mobility": 2,
+        "Chip Fast Window": 24,
+        "Host Competitiveness": 32,
+        "Host Credit Percent": 100,
+        "Host Reverse Quiet Order": false,
+        "Clock Reserve Percent": 100,
+        "Cluster Network us": 35,
+        "Cluster Poll us": 4,
+        "Cluster Simulation": "Off",
+        "Historical Match": false,
+        "Mode": "Deterministic",
+        "OwnBook": false,
+        "Diagnostics": true,
+        "Hash": 4,
+        "Reconstructed Host": true,
+        "Chip Evaluation": true,
+        "Experimental ASIC": true
+      }
+    }
+  }
+}
