@@ -148,6 +148,8 @@ Set **Mode** to **1997** and **Historical Match** to **true** for persistent gam
 
 ### Experimental search details
 
+With **Reconstructed Host** enabled, three optional chip settings can extend a line by one ply when quiescence begins. **Chip Sixth Rank Pawn Extension** tests an advanced pawn, **Chip Multiple Or Pinned Hung Extension** tests vulnerable pieces, and **Chip Consecutive Hung Extension** tests repeated exposure. Each defaults to off. Enable **Diagnostics** to inspect `chip_pawn_extensions` and `chip_hung_extensions`. [Evidence and assumptions](RESEARCH.md#chip-extension-controls)
+
 Enable **Chip No Progress** with the functional ASIC to test the reconstructed local shortcut. Enable **Host Extension Probes** with **Reconstructed Host** to test earlier reduced-depth offsets and isolated threat probes. Both options default to false. The standalone chip accepts the no_progress flag on each probe. [Structural benchmark](BENCHMARKS.md)
 
 ### Historical evaluation and scores

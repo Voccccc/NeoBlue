@@ -42,7 +42,8 @@ install(DIRECTORY docs/ DESTINATION docs)
 install(FILES data/period-repertoire.book data/period-theory-repertoire.book
               data/period-gm-extended.book data/period-reviewed-repertoire.book data/neoblue-2.0-profiles.json
               data/milestone-8-calibration.json.gz data/period-endgames.nbe
-              data/period-endgames.json data/endgame-opening-validation.json.gz DESTINATION data)
+              data/period-endgames.json data/endgame-opening-validation.json.gz
+              data/chip-extension-comparison.json.gz DESTINATION data)
 install(FILES tools/research.py tests/accuracy_benchmark.py tests/evaluation_benchmark.py
               tests/deep_blue_traces.py tests/match_controller_replay.py tests/sp_benchmark.py
               tools/build_endgame_pack.py tools/prepare_opening.py DESTINATION research)

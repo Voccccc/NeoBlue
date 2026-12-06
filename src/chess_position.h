@@ -35,6 +35,34 @@ inline int pieceFromChar(char c) {
 }
 inline char charOf(int p) { const char a[]=" PNBRQK"; if(!p)return '.'; char c=a[std::abs(p)]; return p>0?c:char(std::tolower(c)); }
 
+namespace position_keys {
+
+constexpr uint64_t mix(uint64_t value) {
+    value+=0x9e3779b97f4a7c15ULL;
+    value=(value^(value>>30))*0xbf58476d1ce4e5b9ULL;
+    value=(value^(value>>27))*0x94d049bb133111ebULL;
+    return value^(value>>31);
+}
+
+// Keep the historical hash values, with zero as the contribution of empty squares.
+inline constexpr auto pieces=[] {
+    std::array<std::array<uint64_t,2*KING+1>,128> keys{};
+    for (size_t square=0;square<keys.size();++square) {
+        if (square&0x88) continue;
+        for (int index=0;index<=2*KING;++index)
+            if (index!=KING) keys[square][index]=mix((square+1)*37+uint64_t(index)*8191);
+    }
+    return keys;
+}();
+
+inline constexpr auto castling=[] {
+    std::array<uint64_t,16> keys{};
+    for (size_t rights=0;rights<keys.size();++rights) keys[rights]=mix(rights+0x123456);
+    return keys;
+}();
+
+} // namespace position_keys
+
 struct Board {
     std::array<int8_t,128> sq{};
     int side=1, castle=WK|WQ|BK|BQ, ep=-1, half=0, full=1;
@@ -66,11 +94,14 @@ struct Board {
         s+=side==1?" w ":" b "; std::string c; if(castle&WK)c+='K';if(castle&WQ)c+='Q';if(castle&BK)c+='k';if(castle&BQ)c+='q'; s+=c.empty()?"-":c; s+=' '; s+=ep<0?"-":sqName(ep); s+=' '; s+=std::to_string(half); s+=' '; s+=std::to_string(full); return s;
     }
     uint64_t hash(bool includeEp=true) const {
-        // Deterministic Zobrist-like keys generated from a fixed SplitMix stream.
-        uint64_t h=0x9e3779b97f4a7c15ULL;
-        auto mix=[](uint64_t x){ x+=0x9e3779b97f4a7c15ULL; x=(x^(x>>30))*0xbf58476d1ce4e5b9ULL; x=(x^(x>>27))*0x94d049bb133111ebULL; return x^(x>>31); };
-        for(int s=0;s<128;++s) if(!(s&0x88)&&sq[s]) h^=mix(uint64_t(s+1)*37+uint64_t(sq[s]+6)*8191);
-        h^=mix(uint64_t(castle)+0x123456);if(includeEp&&ep>=0){int from=ep-(side==1?16:-16);bool capturable=false;for(int df:{-1,1}){int q=from+df;if(!(q&0x88)&&sq[q]==side*PAWN)capturable=true;}if(capturable)h^=mix(uint64_t(ep&7)+0x9182);} if(side<0)h^=mix(0x7f32aab1ULL); return h;
+        uint64_t h=0x9e3779b97f4a7c15ULL ^ position_keys::castling[castle];
+        for (int rank=0;rank<128;rank+=16)
+            for (int square=rank;square<rank+8;++square)
+                h^=position_keys::pieces[square][sq[square]+KING];
+        if (includeEp && ep>=0 && pawnAttacks(ep,side))
+            h^=position_keys::mix(uint64_t(ep&7)+0x9182);
+        if (side<0) h^=position_keys::mix(0x7f32aab1ULL);
+        return h;
     }
     bool pawnAttacks(int s,int by) const {
         int pawnFrom=s-(by==1?16:-16);
@@ -163,9 +194,23 @@ struct Board {
           else {int first=t==BISHOP?4:t==ROOK?0:0,last=t==BISHOP?8:t==ROOK?4:8;for(int i=first;i<last;++i){int q=s+dirs[i];while(!(q&0x88)){if(sideOf(sq[q])==us)break;add(s,q);if(sq[q])break;q+=dirs[i];}}}
         }
     }
-    void legal(std::vector<Move>& out, bool firstOnly=false, MoveMode mode=MoveMode::All) {
-        std::vector<Move> p;pseudo(p,mode);out.clear();out.reserve(p.size());int us=side;
-        for(Move m:p){Undo u=make(m,false);bool ok=!inCheck(us);unmake(m,u);if(ok){out.push_back(m);if(firstOnly)return;}}
+    void legal(std::vector<Move>& out,std::vector<Move>& pseudoMoves,bool firstOnly,MoveMode mode) {
+        pseudo(pseudoMoves,mode);
+        out.clear();
+        out.reserve(firstOnly?1:pseudoMoves.size());
+        const int us=side;
+        for (Move move : pseudoMoves) {
+            const auto undo=make(move,false);
+            const bool legal=!inCheck(us);
+            unmake(move,undo);
+            if (!legal) continue;
+            out.push_back(move);
+            if (firstOnly) return;
+        }
+    }
+    void legal(std::vector<Move>& out,bool firstOnly=false,MoveMode mode=MoveMode::All) {
+        std::vector<Move> pseudoMoves;
+        legal(out,pseudoMoves,firstOnly,mode);
     }
 };
 

@@ -120,3 +120,22 @@ The depth-3 book-off rematch replay with historical endgame knowledge reproduced
     python tests/sp_benchmark.py cmake-reference/neoblue.exe --profiles cluster-legacy cluster async --depth 6 --visits 1500000 --warmup 4 --repeats 2 --output parallel-search.json
 
 [Raw search and cluster telemetry](data/parallel-search-policy.json.gz)
+
+## Chip extensions and runtime
+
+IBM's Game 2 reference reports a maximum of five software plies and an estimated 11–21 combined plies at iteration six. Enabling all three additional chip extensions brought NeoBlue's software maximum from three to four plies, while combined depth went from 25 to 26. Visits rose from 900,852 to 1,965,534. The choice changed from g4 to Qb6. Deep Blue played Be4. [Published reference](https://www.sjeng.org/ftp/deepblue.pdf#page=13)
+
+Both Game 5 searches completed iteration five under a three-million-visit cap, one iteration short of IBM's first published comparison. Both chose Qd4, while Deep Blue played h5. These experiments used one serial reconstructed host, chip evaluation, no book and a two-megabyte hash. The published depth measurements came from Deep Blue Jr.
+
+Separately, precomputing the existing position keys and reusing move buffers reduced median elapsed time by 17–26% on this Windows machine. Each row compares four alternating runs per build at a 250,000-visit cap, with the additional extension switches off. The comparison used the historical evaluation interactions and two-part scores. Captured moves, scores, PVs, visit counts and simulated scheduling summaries agreed across builds.
+
+| Reference | Execution | Previous median | Optimized median |
+|---|---|---:|---:|
+| Game 2 | Serial | 1.94 s | 1.53 s |
+| Game 2 | Virtual cluster | 2.02 s | 1.67 s |
+| Game 5 | Serial | 2.88 s | 2.12 s |
+| Game 5 | Virtual cluster | 2.83 s | 2.14 s |
+
+All 36 standalone ASIC probe records matched, including seven visit-limit stops. The default depth-three replay reproduced all 260 frozen records, with 97 matching moves. All 19 Windows tests passed.
+
+With historical evaluation interactions, two-part scores and historical endgames enabled, the book-off depth-three control completed 254 of 260 positions at 180,000 visits each. Enabling all three extra extensions completed 235. On those same 235 positions, agreement rose from 82 to 89, gaining ten matches and losing three. The results support further testing of the switches individually. The exact 1997 settings remain unknown. [Paired replay, timings and depth traces](data/chip-extension-comparison.json.gz)

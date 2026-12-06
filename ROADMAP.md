@@ -15,6 +15,8 @@ Keep each behavioral change independently switchable or committable. Compare lik
 
 ## Current coverage
 
+The reconstructed host can now dispatch sixth-rank pawn, multiple or pinned hung, and consecutive hung extensions. Their individual match settings and the exact chip detectors remain open. [Extension evidence](RESEARCH.md#chip-extension-controls)
+
 The baseline and audit are versioned. Use `git --git-dir=.neoblue-history --work-tree=. log --oneline` from the workspace. The separate metadata directory was used because the managed workspace reserves `.git` as read-only.
 
 1. **Evidence baseline.** Primary-source audit and both IBM log variants for all six games. The new importer verifies every ply against IBM's PGNs and stores the log events alongside each full move history. Ranked move agreement, PV comparison, depth sensitivity, book attribution and repeatability form the validation baseline. Some original trace field meanings remain unresolved. [Milestone 1 report](MILESTONE-1.md)

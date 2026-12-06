@@ -23,4 +23,6 @@
 
 ## Calibration status
 
+Three additional first-quiescence chip controls are available from the reconstructed host. IBM documents the triggers. Their precise detectors and match-time settings remain uncertain, so the switches default to off. [Extension controls](RESEARCH.md#chip-extension-controls)
+
 NeoBlue 2.0 preserves verified mechanics and exposes estimated parameters explicitly. The 24 cp filter passed the training threshold and failed the held-out gate. Selected variants remain research profiles, with no change to the reconstructed or compatibility priors. The evidence does not identify a unique set of evaluation, extension, ordering or scheduling values. [Milestone 8](MILESTONE-8.md)

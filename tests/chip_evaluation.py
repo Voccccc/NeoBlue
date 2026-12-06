@@ -113,6 +113,23 @@ with subprocess.Popen([sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PI
             assert stats["fast_tests"] == stats["slow_tests"]
         else:
             assert int(stats["fast_tests"]) > int(stats["slow_tests"])
+    send(engine, "setoption name Reconstructed Host value true",
+         "setoption name Three Piece Endgames value false", "setoption name Chip Fast Window value 0")
+    for option, fen, move, depth, field in (
+        ("Chip Sixth Rank Pawn Extension", "7k/8/8/4P3/8/8/8/K7 w - - 0 1", "e5e6", 1, "chip_pawn_extensions"),
+        ("Chip Multiple Or Pinned Hung Extension", "7k/8/n7/8/3b4/8/8/R6K w - - 0 1", "a1a4",
+         1, "chip_hung_extensions"),
+        ("Chip Consecutive Hung Extension", "7k/n7/8/8/3b4/8/8/R6K w - - 0 1", "a1a4",
+         3, "chip_hung_extensions"),
+    ):
+        for enabled in ("false", "true"):
+            send(engine, f"setoption name {option} value {enabled}", f"position fen {fen}",
+                 f"go depth {depth} searchmoves {move}")
+            report = read_until(engine, "bestmove")
+            stats = next(fields(line) for line in report if line.startswith("info string trace "))
+            assert (int(stats[field]) > 0) == (enabled == "true"), report
+        send(engine, f"setoption name {option} value false")
+    send(engine, "setoption name Three Piece Endgames value true")
     # Both sides castle, then Black moves its rook away from the king wing.
     castle = "fen 4k2r/6pp/8/8/8/4p3/P4PQ1/4K2R w Kk - 0 1 moves e1g1 e8g8 f2e3 f8e8"
     _, _, old_castle = eval_position(engine, castle)

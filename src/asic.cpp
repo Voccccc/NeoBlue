@@ -27,10 +27,13 @@ bool directlyAttacks(const Board& board, Move move) {
     return false;
 }
 
-std::vector<Move> orderedMoves(Board& board, MoveMode mode, bool inCheck) {
-    if (mode==MoveMode::Evasions && !inCheck) return {};
-    std::vector<Move> moves;
-    board.legal(moves,false,mode==MoveMode::Captures?Board::MoveMode::CapturesAndPromotions:Board::MoveMode::All);
+void orderedMoves(Board& board,MoveMode mode,bool inCheck,std::vector<Move>& moves,std::vector<Move>& pseudoMoves) {
+    if (mode==MoveMode::Evasions && !inCheck) {
+        moves.clear();
+        return;
+    }
+    board.legal(moves,pseudoMoves,false,
+                mode==MoveMode::Captures?Board::MoveMode::CapturesAndPromotions:Board::MoveMode::All);
     moves.erase(std::remove_if(moves.begin(),moves.end(),[&](Move move) {
         const int victim=captureKind(board,move);
         if (victim==KING) return true;
@@ -43,10 +46,10 @@ std::vector<Move> orderedMoves(Board& board, MoveMode mode, bool inCheck) {
     }),moves.end());
     // One priority for the victim square, followed by the selected attacker's
     // priority. Sorting enumerates the same sequence as successive masks.
-    std::stable_sort(moves.begin(),moves.end(),[&](Move a, Move b) {
+    // Destination, origin and promotion distinguish every legal move.
+    std::sort(moves.begin(),moves.end(),[&](Move a, Move b) {
         return chipOrderKey(board,a)>chipOrderKey(board,b);
     });
-    return moves;
 }
 
 struct HungSignal { int count=0; bool pinned=false; };
@@ -132,7 +135,8 @@ class Search {
     const Controls& controls;
     const PermitVisit& permit;
     Result result;
-    std::array<std::vector<Move>,StackSlots> proof;
+    std::array<std::vector<Move>,StackSlots> proof, movesByLevel;
+    std::vector<Move> pseudoMoves, firstMove;
     std::vector<Move> extended;
     struct Frame { Board board; Move followed; };
     std::vector<Frame> path;
@@ -248,10 +252,10 @@ class Search {
         result.counts.pawnExtensions+=extension==1;
         result.counts.hungExtensions+=extension==2;
         // Determine terminal legality before accepting a static, draw, or ROM bound.
-        std::vector<Move> one;
-        board.legal(one,true);
-        if (!one.empty() && captureKind(board,one.front())==KING) one=orderedMoves(board,MoveMode::All,check);
-        if (one.empty()) {
+        board.legal(firstMove,pseudoMoves,true,Board::MoveMode::All);
+        if (!firstMove.empty() && captureKind(board,firstMove.front())==KING)
+            orderedMoves(board,MoveMode::All,check,firstMove,pseudoMoves);
+        if (firstMove.empty()) {
             if (check) return -(command.orderedThreshold?score_words::Mate:Mate)+command.plyBase+level>=threshold;
             if (controls.ignoreStalemate && depth==1) return evaluate(board,threshold,false)>=threshold;
             return draw(board)>=threshold;
@@ -300,8 +304,10 @@ class Search {
             mode=MoveMode::Attacks;
             ++result.counts.attackMode;
         }
+        auto& moves=movesByLevel[level];
         if (mode==MoveMode::Attacks && tryRepeat) {
-            for (Move move : orderedMoves(board,MoveMode::All,false)) {
+            orderedMoves(board,MoveMode::All,false,moves,pseudoMoves);
+            for (Move move : moves) {
                 const auto drawScore=repetitionMove(board,move);
                 if (!drawScore || *drawScore<threshold) continue;
                 proof[level].push_back(move);
@@ -309,7 +315,7 @@ class Search {
                 return true;
             }
         }
-        const auto moves=orderedMoves(board,mode,check);
+        orderedMoves(board,mode,check,moves,pseudoMoves);
         for (Move move : moves) {
             if (tryRepeat && mode!=MoveMode::Attacks) {
                 const auto drawScore=repetitionMove(board,move);
@@ -347,7 +353,8 @@ class Search {
 
     void rootOffsets(Board& board, Branch branch) {
         if (!controls.rootExtensions || command.depth<=controls.offsetDepth || controls.stackLimit<2) return;
-        const auto moves=orderedMoves(board,MoveMode::All,board.inCheck(board.side));
+        auto& moves=movesByLevel[0];
+        orderedMoves(board,MoveMode::All,board.inCheck(board.side),moves,pseudoMoves);
         if (moves.empty()) return;
         // One absolute threshold for all candidates. The local numerical
         // defaults stand in for unpublished match offset registers.
@@ -410,7 +417,9 @@ bool valid(const Command& command) {
 } // namespace
 
 std::vector<Move> generate(Board position, MoveMode mode) {
-    return orderedMoves(position,mode,position.inCheck(position.side));
+    std::vector<Move> moves,pseudoMoves;
+    orderedMoves(position,mode,position.inCheck(position.side),moves,pseudoMoves);
+    return moves;
 }
 
 Result execute(Board position, const chip_eval::Image& image, const Command& command, const PermitVisit& permit) {
