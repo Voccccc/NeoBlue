@@ -1,4 +1,6 @@
-# NeoBlue 2.0
+# NeoBlue
+
+**1.0 Samsara** is the preserved pre-audit baseline. **2.0 Sleepwalker** is the historically reconstructed release series.
 
 NeoBlue is a clean-room, standalone UCI chess engine and research reconstruction of the **1997** IBM Deep Blue match system. It is not IBM source code, does not contain Deep Blue's original book or tablebase files, and is not a reproduction of its proprietary ASIC netlist. It makes the documented software/hardware search split explicit and labels approximations in [`docs/fidelity.md`](docs/fidelity.md).
 
@@ -144,7 +146,7 @@ Set **Mode** to **1997** and **Historical Match** to **true** for persistent gam
 
 ### Release and calibration
 
-[NeoBlue 2.0 release guide](RELEASE.md) · [Evidence-constrained calibration](MILESTONE-8.md) · [Reusable UCI profiles](data/neoblue-2.0-profiles.json)
+[NeoBlue 2.0 Sleepwalker release guide](RELEASE.md) · [Evidence-constrained calibration](MILESTONE-8.md) · [Reusable UCI profiles](data/neoblue-2.0-profiles.json)
 
 ### Experimental search details
 

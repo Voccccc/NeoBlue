@@ -1,4 +1,8 @@
-# NeoBlue 2.0
+# NeoBlue 2.0 Sleepwalker
+
+## Release names
+
+NeoBlue is the engine name. Samsara is the name of the 1.0 release, which preserves the pre-audit baseline. Sleepwalker is the name of the 2.0 release series.
 
 NeoBlue is a clean-room C++ reconstruction of IBM’s 1997 Deep Blue. The release includes the UCI engine, a standalone functional ASIC emulator, and a research CLI for evidence-constrained calibration. The default retains the pre-2.0 chess behavior. The historically reconstructed host, virtual SP cluster, match controller and candidate profiles are opt-in.
 
