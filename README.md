@@ -4,6 +4,12 @@ NeoBlue is a standalone **UCI chess engine that reconstructs IBM’s 1997 Deep B
 
 It models how Deep Blue divided its search between host software and dedicated chess chips. The research notes cite the public evidence, and the fidelity guide identifies implementation choices that required approximation. [Research sources](RESEARCH.md) · [Historical fidelity](FIDELITY.md)
 
+## Non-affiliation and rights inquiries
+
+NeoBlue is an independent project. It is not affiliated with, endorsed by, or sponsored by IBM. References to IBM and Deep Blue identify the historical system that NeoBlue reconstructs.
+
+Rights holders can contact the project maintainer with inquiries at [voccccc.github.unruffled404@aleeas.com](mailto:voccccc.github.unruffled404@aleeas.com).
+
 **1.0 Samsara** is the preserved pre-audit baseline. **2.0 Sleepwalker** is the historically reconstructed release series. [Samsara 1.0](https://github.com/Voccccc/NeoBlue/releases/tag/v1.0) · [Latest Sleepwalker release](https://github.com/Voccccc/NeoBlue/releases/latest)
 
 ## License
