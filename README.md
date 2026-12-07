@@ -4,7 +4,7 @@
 
 ## License
 
-NeoBlue's project code is distributed under the GNU General Public License, version 3 only (`GPL-3.0-only`), beginning with Sleepwalker 2.0.1. Historical releases retain the license shipped with their original tag. Third-party material retains its stated license, including the derived opening data under CC BY 4.0 and the LLVM runtime notices shipped in the Windows package. [GPL-3.0 text](LICENSE)
+NeoBlue's project code is distributed under the GNU General Public License, version 3 only (`GPL-3.0-only`). This applies to the current Samsara 1.0 source archive and to Sleepwalker beginning with 2.0.1. Third-party material retains its stated license, including the derived opening data under CC BY 4.0 and the LLVM runtime notices shipped in the Windows package. [GPL-3.0 text](LICENSE)
 
 NeoBlue is a clean-room, standalone UCI chess engine and research reconstruction of the **1997** IBM Deep Blue match system. It is not IBM source code, does not contain Deep Blue's original book or tablebase files, and is not a reproduction of its proprietary ASIC netlist. It makes the documented software/hardware search split explicit and labels approximations in [`docs/fidelity.md`](docs/fidelity.md).
 
