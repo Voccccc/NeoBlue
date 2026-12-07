@@ -1,12 +1,14 @@
 # NeoBlue
 
+NeoBlue is a standalone **UCI chess engine that reconstructs IBM’s 1997 Deep Blue match system from publicly available information**. The clean-room implementation draws on published technical papers, match records, and archived search logs.
+
+It models how Deep Blue divided its search between host software and dedicated chess chips. The research notes cite the public evidence, and the fidelity guide identifies implementation choices that required approximation. [Research sources](RESEARCH.md) · [Historical fidelity](FIDELITY.md)
+
 **1.0 Samsara** is the preserved pre-audit baseline. **2.0 Sleepwalker** is the historically reconstructed release series.
 
 ## License
 
 NeoBlue's project code is distributed under the GNU General Public License, version 3 only (`GPL-3.0-only`). This applies to the current Samsara 1.0 source archive and to Sleepwalker beginning with 2.0.1. Third-party material retains its stated license, including the derived opening data under CC BY 4.0 and the LLVM runtime notices shipped in the Windows package. [GPL-3.0 text](LICENSE)
-
-NeoBlue is a clean-room, standalone UCI chess engine and research reconstruction of the **1997** IBM Deep Blue match system. It is not IBM source code, does not contain Deep Blue's original book or tablebase files, and is not a reproduction of its proprietary ASIC netlist. It makes the documented software/hardware search split explicit and labels approximations in [`docs/fidelity.md`](docs/fidelity.md).
 
 ## Build
 
