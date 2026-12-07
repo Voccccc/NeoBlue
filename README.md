@@ -1,4 +1,6 @@
-# NeoBlue
+# NeoBlue 1.0 Samsara
+
+NeoBlue's project code is licensed under the GNU General Public License, version 3 only (`GPL-3.0-only`). [License](LICENSE)
 
 NeoBlue is a clean-room, standalone UCI chess engine and research reconstruction of the **1997** IBM Deep Blue match system. It is not IBM source code, does not contain Deep Blue's original book or tablebase files, and is not a reproduction of its proprietary ASIC netlist. It makes the documented software/hardware search split explicit and labels approximations in [`docs/fidelity.md`](docs/fidelity.md).
 
