@@ -32,7 +32,7 @@
 #include "match_controller.h"
 
 #ifndef NEOBLUE_VERSION
-#define NEOBLUE_VERSION "2.1.0"
+#define NEOBLUE_VERSION "2.1.1"
 #endif
 
 namespace nb {
@@ -2148,9 +2148,17 @@ struct Engine {
         auto isGoWord=[](const std::string& x){return x=="movetime"||x=="wtime"||x=="btime"||x=="winc"||x=="binc"||x=="movestogo"||x=="depth"||x=="mate"||x=="nodes"||x=="infinite"||x=="ponder"||x=="searchmoves";};
         for(size_t i=0;i<args.size();++i){const auto& x=args[i];if(x=="movetime"&&i+1<args.size())movetime=std::stoi(args[++i]);else if(x=="wtime"&&i+1<args.size())wtime=std::stoi(args[++i]);else if(x=="btime"&&i+1<args.size())btime=std::stoi(args[++i]);else if(x=="winc"&&i+1<args.size())winc=std::stoi(args[++i]);else if(x=="binc"&&i+1<args.size())binc=std::stoi(args[++i]);else if(x=="movestogo"&&i+1<args.size())movestogo=std::stoi(args[++i]);else if(x=="depth"&&i+1<args.size())depth=std::stoi(args[++i]);else if(x=="mate"&&i+1<args.size())mate=std::stoi(args[++i]);else if(x=="nodes"&&i+1<args.size())nodes=std::stoull(args[++i]);else if(x=="infinite")infinite=true;else if(x=="ponder")ponder=true;else if(x=="searchmoves"){for(++i;i<args.size()&&!isGoWord(args[i]);++i)searchmoves.push_back(args[i]);if(i<args.size())--i;}}
         const bool playing=!infinite && searchmoves.empty();
+        // A live GUI supplies its clock in real milliseconds. Those budgets
+        // must be enforced on the wall clock: the cluster model clock
+        // advances in simulated time, which runs far slower than real time
+        // and would leave a GUI waiting minutes for a seconds-long budget.
+        // Simulated time is reserved for searches whose budgets arrive
+        // through the match-replay protocol (matchclock), never with a
+        // wtime/btime/movetime field on the go command itself.
+        const bool guiClock=movetime>=0 || wtime>=0 || btime>=0;
         s->matchSession=historicalMatch() && playing && !mate;
         s->clockRate=s->matchSession?opt.matchClockRate:0;
-        s->modelClock=s->matchSession && !s->clockRate && opt.cluster.policy!=sp::Policy::Off;
+        s->modelClock=s->matchSession && !s->clockRate && !guiClock && opt.cluster.policy!=sp::Policy::Off;
         Observation input;
         if (s->matchSession) {
             if (!matchBooks) matchBooks=BookSelection{opt.ownBook,opt.bookFile,opt.extendedBookFile,opt.bookOverrideFile};
