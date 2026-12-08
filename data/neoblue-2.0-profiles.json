@@ -1,8 +1,8 @@
 {
   "version": "2.0.0",
   "profiles": {
-    "compatibility": {
-      "status": "release default",
+    "closest-parity": {
+      "status": "release default; best exact-move parity with the 1997 record",
       "options": {
         "King Shelter": 9,
         "King Attack": 5,
@@ -26,6 +26,31 @@
         "Experimental ASIC": false
       }
     },
+    "most-faithful": {
+      "status": "most faithful reconstruction: prior parameters with documented match controls and virtual topology",
+      "options": {
+        "King Shelter": 9,
+        "King Attack": 5,
+        "Rook Open File": 16,
+        "Mobility": 2,
+        "Chip Fast Window": 0,
+        "Host Competitiveness": 32,
+        "Host Credit Percent": 100,
+        "Host Reverse Quiet Order": false,
+        "Clock Reserve Percent": 100,
+        "Cluster Network us": 35,
+        "Cluster Poll us": 4,
+        "Cluster Simulation": "Deterministic",
+        "Historical Match": true,
+        "Mode": "1997",
+        "OwnBook": true,
+        "Diagnostics": true,
+        "Hash": 64,
+        "Reconstructed Host": true,
+        "Chip Evaluation": true,
+        "Experimental ASIC": true
+      }
+    },
     "reconstructed-prior": {
       "status": "recommended starting point for reproduction",
       "options": {
@@ -46,31 +71,6 @@
         "OwnBook": false,
         "Diagnostics": true,
         "Hash": 4,
-        "Reconstructed Host": true,
-        "Chip Evaluation": true,
-        "Experimental ASIC": true
-      }
-    },
-    "historical-match": {
-      "status": "prior parameters with documented match controls and virtual topology",
-      "options": {
-        "King Shelter": 9,
-        "King Attack": 5,
-        "Rook Open File": 16,
-        "Mobility": 2,
-        "Chip Fast Window": 0,
-        "Host Competitiveness": 32,
-        "Host Credit Percent": 100,
-        "Host Reverse Quiet Order": false,
-        "Clock Reserve Percent": 100,
-        "Cluster Network us": 35,
-        "Cluster Poll us": 4,
-        "Cluster Simulation": "Deterministic",
-        "Historical Match": true,
-        "Mode": "1997",
-        "OwnBook": true,
-        "Diagnostics": true,
-        "Hash": 64,
         "Reconstructed Host": true,
         "Chip Evaluation": true,
         "Experimental ASIC": true
@@ -126,5 +126,9 @@
         "Experimental ASIC": true
       }
     }
+  },
+  "aliases": {
+    "compatibility": "closest-parity",
+    "historical-match": "most-faithful"
   }
 }

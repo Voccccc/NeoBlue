@@ -23,11 +23,12 @@ In your chess GUI, open NeoBlue's UCI settings and choose **Profile**.
 | Profile | Settings |
 |---|---|
 | **Custom** | Edit individual UCI options. This is the default and restores your manual settings when you switch back during the same engine session. |
-| **Compatibility** | Use NeoBlue's standard engine defaults. |
-| **Historical Match** | Use the reconstructed host and chip search, deterministic virtual cluster, historical match controls, historical evaluation and endgames, and the bundled reviewed and statistical books. |
-| **Reconstructed Analysis** | Use deterministic, book-free analysis with the reconstructed host and chip evaluation, 4 MB hash, and diagnostics. |
+| **Closest Parity** | NeoBlue's standard engine defaults. This profile agrees most often with the moves Deep Blue actually played in 1997 (97 of 260 at depth 3, book off), even though it uses the least of the reconstructed hardware model. |
+| **Most Faithful** | Every reconstructed system on: host and chip search, deterministic virtual cluster, historical match controls, historical evaluation and endgames, and the bundled reviewed and statistical books. It is the closest model of how Deep Blue worked, and agrees with the historical record less often than Closest Parity. That gap is the current state of the evidence, not a bug. |
 
-Choose a profile before starting a game. With a named profile selected, changes to individual settings are saved for Custom. The GUI's **Ponder** setting applies to every profile. Set the engine working directory to the extracted NeoBlue folder so Historical Match can load the bundled data. For manual paths or other overrides, select **Custom**.
+The pre-rename profile names (Compatibility, Historical Match, Reconstructed Analysis) are still accepted as aliases. Reconstructed Analysis — deterministic, book-free analysis with the reconstructed host and chip evaluation, 4 MB hash, and diagnostics — remains available by name and in the research profiles file, but is no longer listed in the dropdown.
+
+Choose a profile before starting a game. With a named profile selected, changes to individual settings are saved for Custom. The GUI's **Ponder** setting applies to every profile. Set the engine working directory to the extracted NeoBlue folder so Most Faithful can load the bundled data. For manual paths or other overrides, select **Custom**.
 
 ## Build
 

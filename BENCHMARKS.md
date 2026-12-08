@@ -54,7 +54,7 @@ The estimator uses the remaining clock and moves-to-control from the previous IB
 
 These errors compare the full normal targets before crediting ponder time. They do not establish IBM's exact reserve algorithm, simulate the panic alarm, or measure playing strength. The raw and cleaned extractors each verified the 260 move markers. [Archive manifest and calibration inputs](data/ibm-1997-archive.json)
 
-Windows CTest passed all nine checks. The Linux build was not exercised.
+Windows CTest passed all nine checks. The Linux build has since been exercised (GCC, CMake Release): the full suite passes 19/19 on Linux, including the six python-chess-dependent tests that skip when python-chess is not installed.
 
 ## Milestone 6 virtual cluster
 

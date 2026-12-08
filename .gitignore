@@ -1,0 +1,7 @@
+*.exe
+/build/
+/build-*/
+cmake-reference/
+__pycache__/
+*.o
+*.obj

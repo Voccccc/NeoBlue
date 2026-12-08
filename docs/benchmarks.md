@@ -99,4 +99,4 @@ The published Deep Blue Jr. rows begin at iteration 6. The script displays them 
 
 ## Not validated here
 
-No original Deep Blue executable/logs, 1997 chess ASIC, or licensed 1990s reference engine was available. No Crafty/Fritz-era tournament suite, statistically controlled Elo match, exact book test, endgame-tablebase coverage test, or historical node-by-node trace comparison was run. Linux compilation is documented but was not executed from this Windows host. These are open validation tasks, not implied successes.
+No original Deep Blue executable/logs, 1997 chess ASIC, or licensed 1990s reference engine was available. No Crafty/Fritz-era tournament suite, statistically controlled Elo match, exact book test, endgame-tablebase coverage test, or historical node-by-node trace comparison was run. Linux compilation was documented but not executed from the original Windows host; it has since been built and the full CTest suite passes 19/19 on Linux. The remaining items in this list are open validation tasks, not implied successes.
