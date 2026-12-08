@@ -32,7 +32,7 @@
 #include "match_controller.h"
 
 #ifndef NEOBLUE_VERSION
-#define NEOBLUE_VERSION "2.0.1"
+#define NEOBLUE_VERSION "2.0.2"
 #endif
 
 namespace nb {
@@ -1876,6 +1876,8 @@ public:
 
 struct Engine {
     Options opt; Board pos; BookData book;bool bookLoaded=false;std::thread worker; Shared* active=nullptr; std::mutex stateMutex;
+    Options customOptions;
+    std::string profile="custom";
     EndgameBook endgameBook;
     bool endgameLoaded=false;
     std::mutex outputMutex;
@@ -1910,6 +1912,36 @@ struct Engine {
         matchBooks.reset();
         abandoned.reset();
         observation={};
+    }
+
+    void selectProfile(const std::string& name) {
+        if (name==profile) return;
+        Options next;
+        if (name=="custom") {
+            next=customOptions;
+        } else if (name=="historical match" || name=="reconstructed analysis") {
+            next.reconstructedHost=next.chipEvaluation=next.asicEmulator=true;
+            next.diagnostics=true;
+            if (name=="historical match") {
+                next.matchController=true;
+                next.cluster.policy=sp::Policy::Deterministic;
+                next.eval.historicalInteractions=next.twoPartScores=next.historicalEndgames=true;
+                next.bookFile="data/period-reviewed-repertoire.book";
+                next.extendedBookFile="data/period-gm-extended.book";
+            } else {
+                next.mode="Deterministic";
+                next.hashMB=4;
+                next.ownBook=false;
+            }
+        } else if (name!="compatibility") {
+            return;
+        }
+        resetMatchSettings();
+        if (profile=="custom") customOptions=opt;
+        next.offerPonder=opt.offerPonder;
+        opt=std::move(next);
+        profile=name;
+        bookLoaded=endgameLoaded=false;
     }
 
     void commitPosition() {
@@ -3100,62 +3132,65 @@ int main(int argc,char**argv){using namespace nb;if(argc>1){std::string a=argv[1
     threePieceTables();
     Engine e;std::string line;
     while(std::getline(std::cin,line)){line=trim(line);if(line.empty())continue;std::istringstream in(line);std::string cmd;in>>cmd;
-      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Sixth Rank Pawn Extension type check default false\noption name Chip Multiple Or Pinned Hung Extension type check default false\noption name Chip Consecutive Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\noption name Chip No Progress type check default false\noption name Host Extension Probes type check default false\noption name Cluster Search Policy type combo default Historical var Historical var Legacy\noption name Historical Evaluation Interactions type check default false\noption name Historical Two Part Scores type check default false\noption name Draw Preference type spin default 0 min -1 max 1\noption name Historical Endgames type check default false\noption name Host Endgame Probes type check default true\noption name Endgame File type string default data/period-endgames.nbe\nuciok"<<std::endl;}
+      if(cmd=="uci"){std::cout<<"id name NeoBlue " NEOBLUE_VERSION "\nid author clean-room historical chess reconstruction\noption name Mode type combo default 1997 var 1997 var Unrestricted var Deterministic\noption name Threads type spin default 1 min 1 max 32\noption name Hash type spin default 64 min 1 max 4096\noption name OwnBook type check default true\noption name BookFile type string default data/period-repertoire.book\noption name Extended Book File type string default <empty>\noption name Book Override File type string default <empty>\noption name Historical Draws type check default true\noption name Three Piece Endgames type check default true\noption name Diagnostics type check default false\noption name Log Clock Reserve type check default true\noption name Move Overhead type spin default 30 min 0 max 5000\noption name Deterministic Nodes type spin default 300000 min 1 max 1000000000\noption name Throughput Limit type spin default 0 min 0 max 200000000\noption name Chip Square Arbitration type check default true\noption name Chip Repetition Lookahead type check default true\noption name Chip Opponent Hung Extension type check default false\noption name Chip Sixth Rank Pawn Extension type check default false\noption name Chip Multiple Or Pinned Hung Extension type check default false\noption name Chip Consecutive Hung Extension type check default false\noption name Chip Mating Checks type spin default 1 min 0 max 4\noption name Chip Singular Checks type spin default 1 min 0 max 4\noption name Pawn Value type spin default 100 min 50 max 200\noption name Knight Value type spin default 320 min 200 max 500\noption name Bishop Value type spin default 335 min 200 max 500\noption name Rook Value type spin default 500 min 300 max 800\noption name Queen Value type spin default 975 min 600 max 1500\noption name Bishop Pair type spin default 28 min 0 max 100\noption name Doubled Pawn type spin default 14 min 0 max 100\noption name Isolated Pawn type spin default 12 min 0 max 100\noption name Passed Pawn type spin default 18 min 0 max 150\noption name Pawn Advance type spin default 3 min 0 max 30\noption name Passed Advance type spin default 3 min 0 max 30\noption name Backward Pawn type spin default 8 min 0 max 100\noption name Pawn Majority type spin default 4 min 0 max 50\noption name Historical Extensions type check default true\noption name Chip Root Alternatives type spin default 3 min 0 max 3\noption name Chip Job Nodes type spin default 8000 min 0 max 1000000\noption name Deep Blue Rook Files type check default true\noption name Root Evaluation Generator type check default true\noption name Chip Evaluation type check default false\noption name Experimental ASIC type check default false\noption name Reconstructed Host type check default false\noption name Host No Progress type check default true\noption name ASIC Attack Plies type spin default 0 min 0 max 2\noption name Chip Fast Window type spin default 0 min 0 max 400\noption name Rook Open File type spin default 16 min 0 max 100\noption name Rook Seventh type spin default 18 min 0 max 100\noption name Semi Open Rook type spin default 8 min 0 max 100\noption name King Shelter type spin default 9 min 0 max 100\noption name King Attack type spin default 5 min 0 max 100\noption name Pinned Piece type spin default 10 min 0 max 100\noption name Central Control type spin default 3 min 0 max 50\noption name Tempo type spin default 8 min 0 max 50\noption name Outpost type spin default 10 min 0 max 100\noption name Mobility type spin default 2 min 0 max 30\noption name Cluster Simulation type combo default Off var Off var Deterministic var Async\noption name Cluster Telemetry type check default false\noption name Cluster Seed type spin default 1997 min 0 max 2147483647\noption name Cluster Warmup type spin default 5 min 0 max 30\noption name Cluster Split Ply type spin default 4 min 1 max 8\noption name Cluster Worker Visits type spin default 60000 min 0 max 100000000\noption name Cluster Network us type spin default 35 min 0 max 1000\noption name Cluster Poll us type spin default 4 min 1 max 1000\noption name Cluster Host Visit ns type spin default 8000 min 0 max 1000000\noption name Cluster Jitter type spin default 20 min 0 max 100\noption name Cluster Probe Width type spin default 2 min 1 max 2\noption name Cluster Budget ms type spin default 0 min 0 max 3600000\noption name Cluster Quiet Rate type spin default 2500000 min 100000 max 10000000\noption name Cluster Forcing Rate type spin default 2000000 min 100000 max 10000000\noption name Cluster Bus ns type spin default 2000 min 0 max 1000000\noption name Historical Match type check default false\noption name Match Clock Rate type spin default 0 min 0 max 100000000\noption name Ponder type check default true\noption name Host Competitiveness type spin default 32 min 16 max 48\noption name Host Credit Percent type spin default 100 min 75 max 125\noption name Host Reverse Quiet Order type check default false\noption name Clock Reserve Percent type spin default 100 min 80 max 120\noption name Chip No Progress type check default false\noption name Host Extension Probes type check default false\noption name Cluster Search Policy type combo default Historical var Historical var Legacy\noption name Historical Evaluation Interactions type check default false\noption name Historical Two Part Scores type check default false\noption name Draw Preference type spin default 0 min -1 max 1\noption name Historical Endgames type check default false\noption name Host Endgame Probes type check default true\noption name Endgame File type string default data/period-endgames.nbe\noption name Profile type combo default Custom var Custom var Compatibility var Historical Match var Reconstructed Analysis\nuciok"<<std::endl;}
       else if(cmd=="isready"){std::lock_guard<std::mutex> output(e.outputMutex);std::cout<<"readyok"<<std::endl;}
       else if(cmd=="setoption"){std::string rem;std::getline(in,rem);rem=trim(rem);e.stop();auto n=rem.find("name ");if(n!=0)continue;auto v=rem.find(" value ");if(v==std::string::npos&&rem.size()>=6&&rem.compare(rem.size()-6,6," value")==0)v=rem.size()-6;std::string name=trim(rem.substr(5,v==std::string::npos?std::string::npos:v-5));std::string val=v==std::string::npos||v+7>rem.size()?"":trim(rem.substr(v+7));if(val=="<empty>")val.clear();std::string k=lower(name);
+        if(k=="profile") { e.selectProfile(lower(val)); continue; }
+        const bool custom=e.profile=="custom";
+        Options& options=custom?e.opt:e.customOptions;
         if(k=="mode"){
             if(val=="1997"||val=="Unrestricted"||val=="Deterministic") {
-                if (e.opt.matchController && e.opt.mode!=val) e.resetMatchSettings();
-                e.opt.mode=val;
+                if (custom && options.matchController && options.mode!=val) e.resetMatchSettings();
+                options.mode=val;
             }
         }
         else if(k=="historical match") {
             const bool enabled=lower(val)=="true";
-            if (enabled!=e.opt.matchController) e.resetMatchSettings();
-            e.opt.matchController=enabled;
+            if (custom && enabled!=options.matchController) e.resetMatchSettings();
+            options.matchController=enabled;
         }
-        else if(k=="match clock rate") e.opt.matchClockRate=std::clamp(std::stoi(val),0,100000000);
-        else if(k=="ponder") e.opt.offerPonder=lower(val)=="true";
-        else if(k=="chip no progress") e.opt.chipNoProgress=lower(val)=="true";
-        else if(k=="host extension probes") e.opt.hostExtensionProbes=lower(val)=="true";
-        else if(k=="historical evaluation interactions") e.opt.eval.historicalInteractions=lower(val)=="true";
-        else if(k=="historical two part scores") e.opt.twoPartScores=lower(val)=="true";
-        else if(k=="historical endgames") e.opt.historicalEndgames=lower(val)=="true";
-        else if(k=="host endgame probes") e.opt.hostEndgameProbes=lower(val)=="true";
-        else if(k=="endgame file") { e.opt.endgameFile=val; e.endgameLoaded=false; }
-        else if(k=="draw preference") e.opt.eval.drawPreference=std::clamp(std::stoi(val),-1,1);
-        else if(k=="host competitiveness") e.opt.hostCompetitiveness=std::clamp(std::stoi(val),16,48);
-        else if(k=="host credit percent") e.opt.hostCreditPercent=std::clamp(std::stoi(val),75,125);
-        else if(k=="host reverse quiet order") e.opt.reverseQuietOrder=lower(val)=="true";
-        else if(k=="clock reserve percent") e.opt.clockReservePercent=std::clamp(std::stoi(val),80,120);
+        else if(k=="match clock rate") options.matchClockRate=std::clamp(std::stoi(val),0,100000000);
+        else if(k=="ponder") e.opt.offerPonder=options.offerPonder=lower(val)=="true";
+        else if(k=="chip no progress") options.chipNoProgress=lower(val)=="true";
+        else if(k=="host extension probes") options.hostExtensionProbes=lower(val)=="true";
+        else if(k=="historical evaluation interactions") options.eval.historicalInteractions=lower(val)=="true";
+        else if(k=="historical two part scores") options.twoPartScores=lower(val)=="true";
+        else if(k=="historical endgames") options.historicalEndgames=lower(val)=="true";
+        else if(k=="host endgame probes") options.hostEndgameProbes=lower(val)=="true";
+        else if(k=="endgame file") { options.endgameFile=val; if (custom) e.endgameLoaded=false; }
+        else if(k=="draw preference") options.eval.drawPreference=std::clamp(std::stoi(val),-1,1);
+        else if(k=="host competitiveness") options.hostCompetitiveness=std::clamp(std::stoi(val),16,48);
+        else if(k=="host credit percent") options.hostCreditPercent=std::clamp(std::stoi(val),75,125);
+        else if(k=="host reverse quiet order") options.reverseQuietOrder=lower(val)=="true";
+        else if(k=="clock reserve percent") options.clockReservePercent=std::clamp(std::stoi(val),80,120);
         else if(k=="cluster simulation") {
-            if (val=="Off") e.opt.cluster.policy=sp::Policy::Off;
-            else if (val=="Deterministic") e.opt.cluster.policy=sp::Policy::Deterministic;
-            else if (val=="Async") e.opt.cluster.policy=sp::Policy::Async;
+            if (val=="Off") options.cluster.policy=sp::Policy::Off;
+            else if (val=="Deterministic") options.cluster.policy=sp::Policy::Deterministic;
+            else if (val=="Async") options.cluster.policy=sp::Policy::Async;
         }
         else if(k=="cluster search policy") {
-            if (val=="Historical" || val=="Legacy") e.opt.cluster.historicalSearch=val=="Historical";
+            if (val=="Historical" || val=="Legacy") options.cluster.historicalSearch=val=="Historical";
         }
-        else if(k=="cluster telemetry") e.opt.clusterDetail=lower(val)=="true";
-        else if(k=="cluster seed") e.opt.cluster.seed=std::stoull(val);
-        else if(k=="cluster warmup") e.opt.cluster.warmup=std::clamp(std::stoi(val),0,30);
-        else if(k=="cluster split ply") e.opt.cluster.splitPly=std::clamp(std::stoi(val),1,8);
-        else if(k=="cluster worker visits") e.opt.cluster.workerVisits=std::clamp(std::stoi(val),0,100000000);
-        else if(k=="cluster network us") e.opt.cluster.network=1000ULL*std::clamp(std::stoi(val),0,1000);
-        else if(k=="cluster poll us") e.opt.cluster.poll=1000ULL*std::clamp(std::stoi(val),1,1000);
-        else if(k=="cluster host visit ns") e.opt.cluster.hostVisit=std::clamp(std::stoi(val),0,1000000);
-        else if(k=="cluster jitter") e.opt.cluster.jitter=std::clamp(std::stoi(val),0,100);
-        else if(k=="cluster probe width") e.opt.cluster.probeWidth=std::clamp(std::stoi(val),1,2);
-        else if(k=="cluster budget ms") e.opt.cluster.budget=1000000ULL*std::clamp(std::stoi(val),0,3600000);
-        else if(k=="cluster quiet rate") e.opt.cluster.quietRate=std::clamp(std::stoi(val),100000,10000000);
-        else if(k=="cluster forcing rate") e.opt.cluster.forcingRate=std::clamp(std::stoi(val),100000,10000000);
-        else if(k=="cluster bus ns") e.opt.cluster.bus=std::clamp(std::stoi(val),0,1000000);
-        else if(k=="threads")e.opt.threads=std::clamp(std::stoi(val),1,32);else if(k=="hash")e.opt.hashMB=std::clamp(std::stoi(val),1,4096);else if(k=="ownbook")e.opt.ownBook=lower(val)=="true";else if(k=="bookfile"){e.opt.bookFile=val;e.invalidateBook();}else if(k=="extended book file"){e.opt.extendedBookFile=val;e.invalidateBook();}else if(k=="book override file"){e.opt.bookOverrideFile=val;e.invalidateBook();}else if(k=="historical draws")e.opt.historicalDraws=lower(val)=="true";else if(k=="three piece endgames")e.opt.threePieceEndgames=lower(val)=="true";else if(k=="diagnostics")e.opt.diagnostics=lower(val)=="true";else if(k=="log clock reserve")e.opt.logClockReserve=lower(val)=="true";else if(k=="move overhead")e.opt.moveOverhead=std::clamp(std::stoi(val),0,5000);else if(k=="deterministic nodes")e.opt.detNodes=std::max<uint64_t>(1,std::stoull(val));else if(k=="throughput limit")e.opt.throughput=std::stoull(val);
-        else if(k=="chip sixth rank pawn extension") e.opt.chip.extendPawnSixth=lower(val)=="true";
-        else if(k=="chip multiple or pinned hung extension") e.opt.chip.extendMultipleOrPinnedHung=lower(val)=="true";
-        else if(k=="chip consecutive hung extension") e.opt.chip.extendConsecutiveHung=lower(val)=="true";
-        else if(k=="chip repetition lookahead")e.opt.chip.repetitionLookahead=lower(val)=="true";else if(k=="chip square arbitration")e.opt.chip.squareArbitration=lower(val)=="true";else if(k=="chip opponent hung extension")e.opt.chip.extendOpponentHung=lower(val)=="true";else if(k=="chip mating checks")e.opt.chip.matingChecks=std::clamp(std::stoi(val),0,4);else if(k=="chip singular checks")e.opt.chip.singularChecks=std::clamp(std::stoi(val),0,4);
-        else if(k=="pawn value")e.opt.eval.pawn=std::stoi(val);else if(k=="knight value")e.opt.eval.knight=std::stoi(val);else if(k=="bishop value")e.opt.eval.bishop=std::stoi(val);else if(k=="rook value")e.opt.eval.rook=std::stoi(val);else if(k=="queen value")e.opt.eval.queen=std::stoi(val);else if(k=="bishop pair")e.opt.eval.bishopPair=std::stoi(val);else if(k=="doubled pawn")e.opt.eval.doubledPawn=std::stoi(val);else if(k=="isolated pawn")e.opt.eval.isolatedPawn=std::stoi(val);else if(k=="passed pawn")e.opt.eval.passedPawn=std::stoi(val);else if(k=="pawn advance")e.opt.eval.pawnAdvance=std::stoi(val);else if(k=="passed advance")e.opt.eval.passedAdvance=std::stoi(val);else if(k=="backward pawn")e.opt.eval.backwardPawn=std::stoi(val);else if(k=="pawn majority")e.opt.eval.pawnMajority=std::stoi(val);else if(k=="historical extensions")e.opt.historicalExtensions=lower(val)=="true";else if(k=="chip root alternatives")e.opt.chip.rootAlternatives=std::clamp(std::stoi(val),0,3);else if(k=="chip job nodes")e.opt.chip.jobNodes=std::clamp(std::stoi(val),0,1000000);else if(k=="reconstructed host")e.opt.reconstructedHost=lower(val)=="true";else if(k=="host no progress")e.opt.hostNoProgress=lower(val)=="true";else if(k=="experimental asic")e.opt.asicEmulator=lower(val)=="true";else if(k=="asic attack plies")e.opt.asicAttackPlies=std::clamp(std::stoi(val),0,2);else if(k=="chip evaluation")e.opt.chipEvaluation=lower(val)=="true";else if(k=="chip fast window")e.opt.chipFastWindow=std::clamp(std::stoi(val),0,400);else if(k=="root evaluation generator")e.opt.rootEvaluation=lower(val)=="true";else if(k=="deep blue rook files")e.opt.eval.deepBlueRookFiles=lower(val)=="true";else if(k=="rook open file")e.opt.eval.rookOpen=std::stoi(val);else if(k=="rook seventh")e.opt.eval.rookSeventh=std::stoi(val);else if(k=="semi open rook")e.opt.eval.semiOpenRook=std::stoi(val);else if(k=="king shelter")e.opt.eval.kingShelter=std::stoi(val);else if(k=="king attack")e.opt.eval.kingAttack=std::stoi(val);else if(k=="pinned piece")e.opt.eval.pinnedPiece=std::stoi(val);else if(k=="central control")e.opt.eval.centralControl=std::stoi(val);else if(k=="tempo")e.opt.eval.tempo=std::stoi(val);else if(k=="outpost")e.opt.eval.outpost=std::stoi(val);else if(k=="mobility")e.opt.eval.mobility=std::stoi(val);
+        else if(k=="cluster telemetry") options.clusterDetail=lower(val)=="true";
+        else if(k=="cluster seed") options.cluster.seed=std::stoull(val);
+        else if(k=="cluster warmup") options.cluster.warmup=std::clamp(std::stoi(val),0,30);
+        else if(k=="cluster split ply") options.cluster.splitPly=std::clamp(std::stoi(val),1,8);
+        else if(k=="cluster worker visits") options.cluster.workerVisits=std::clamp(std::stoi(val),0,100000000);
+        else if(k=="cluster network us") options.cluster.network=1000ULL*std::clamp(std::stoi(val),0,1000);
+        else if(k=="cluster poll us") options.cluster.poll=1000ULL*std::clamp(std::stoi(val),1,1000);
+        else if(k=="cluster host visit ns") options.cluster.hostVisit=std::clamp(std::stoi(val),0,1000000);
+        else if(k=="cluster jitter") options.cluster.jitter=std::clamp(std::stoi(val),0,100);
+        else if(k=="cluster probe width") options.cluster.probeWidth=std::clamp(std::stoi(val),1,2);
+        else if(k=="cluster budget ms") options.cluster.budget=1000000ULL*std::clamp(std::stoi(val),0,3600000);
+        else if(k=="cluster quiet rate") options.cluster.quietRate=std::clamp(std::stoi(val),100000,10000000);
+        else if(k=="cluster forcing rate") options.cluster.forcingRate=std::clamp(std::stoi(val),100000,10000000);
+        else if(k=="cluster bus ns") options.cluster.bus=std::clamp(std::stoi(val),0,1000000);
+        else if(k=="threads")options.threads=std::clamp(std::stoi(val),1,32);else if(k=="hash")options.hashMB=std::clamp(std::stoi(val),1,4096);else if(k=="ownbook")options.ownBook=lower(val)=="true";else if(k=="bookfile"){options.bookFile=val;if (custom) e.invalidateBook();}else if(k=="extended book file"){options.extendedBookFile=val;if (custom) e.invalidateBook();}else if(k=="book override file"){options.bookOverrideFile=val;if (custom) e.invalidateBook();}else if(k=="historical draws")options.historicalDraws=lower(val)=="true";else if(k=="three piece endgames")options.threePieceEndgames=lower(val)=="true";else if(k=="diagnostics")options.diagnostics=lower(val)=="true";else if(k=="log clock reserve")options.logClockReserve=lower(val)=="true";else if(k=="move overhead")options.moveOverhead=std::clamp(std::stoi(val),0,5000);else if(k=="deterministic nodes")options.detNodes=std::max<uint64_t>(1,std::stoull(val));else if(k=="throughput limit")options.throughput=std::stoull(val);
+        else if(k=="chip sixth rank pawn extension") options.chip.extendPawnSixth=lower(val)=="true";
+        else if(k=="chip multiple or pinned hung extension") options.chip.extendMultipleOrPinnedHung=lower(val)=="true";
+        else if(k=="chip consecutive hung extension") options.chip.extendConsecutiveHung=lower(val)=="true";
+        else if(k=="chip repetition lookahead")options.chip.repetitionLookahead=lower(val)=="true";else if(k=="chip square arbitration")options.chip.squareArbitration=lower(val)=="true";else if(k=="chip opponent hung extension")options.chip.extendOpponentHung=lower(val)=="true";else if(k=="chip mating checks")options.chip.matingChecks=std::clamp(std::stoi(val),0,4);else if(k=="chip singular checks")options.chip.singularChecks=std::clamp(std::stoi(val),0,4);
+        else if(k=="pawn value")options.eval.pawn=std::stoi(val);else if(k=="knight value")options.eval.knight=std::stoi(val);else if(k=="bishop value")options.eval.bishop=std::stoi(val);else if(k=="rook value")options.eval.rook=std::stoi(val);else if(k=="queen value")options.eval.queen=std::stoi(val);else if(k=="bishop pair")options.eval.bishopPair=std::stoi(val);else if(k=="doubled pawn")options.eval.doubledPawn=std::stoi(val);else if(k=="isolated pawn")options.eval.isolatedPawn=std::stoi(val);else if(k=="passed pawn")options.eval.passedPawn=std::stoi(val);else if(k=="pawn advance")options.eval.pawnAdvance=std::stoi(val);else if(k=="passed advance")options.eval.passedAdvance=std::stoi(val);else if(k=="backward pawn")options.eval.backwardPawn=std::stoi(val);else if(k=="pawn majority")options.eval.pawnMajority=std::stoi(val);else if(k=="historical extensions")options.historicalExtensions=lower(val)=="true";else if(k=="chip root alternatives")options.chip.rootAlternatives=std::clamp(std::stoi(val),0,3);else if(k=="chip job nodes")options.chip.jobNodes=std::clamp(std::stoi(val),0,1000000);else if(k=="reconstructed host")options.reconstructedHost=lower(val)=="true";else if(k=="host no progress")options.hostNoProgress=lower(val)=="true";else if(k=="experimental asic")options.asicEmulator=lower(val)=="true";else if(k=="asic attack plies")options.asicAttackPlies=std::clamp(std::stoi(val),0,2);else if(k=="chip evaluation")options.chipEvaluation=lower(val)=="true";else if(k=="chip fast window")options.chipFastWindow=std::clamp(std::stoi(val),0,400);else if(k=="root evaluation generator")options.rootEvaluation=lower(val)=="true";else if(k=="deep blue rook files")options.eval.deepBlueRookFiles=lower(val)=="true";else if(k=="rook open file")options.eval.rookOpen=std::stoi(val);else if(k=="rook seventh")options.eval.rookSeventh=std::stoi(val);else if(k=="semi open rook")options.eval.semiOpenRook=std::stoi(val);else if(k=="king shelter")options.eval.kingShelter=std::stoi(val);else if(k=="king attack")options.eval.kingAttack=std::stoi(val);else if(k=="pinned piece")options.eval.pinnedPiece=std::stoi(val);else if(k=="central control")options.eval.centralControl=std::stoi(val);else if(k=="tempo")options.eval.tempo=std::stoi(val);else if(k=="outpost")options.eval.outpost=std::stoi(val);else if(k=="mobility")options.eval.mobility=std::stoi(val);
       }
       else if(cmd=="ucinewgame"){e.newGame(e.historicalMatch());}
       else if(cmd=="matchcommit"){e.commitPosition();}

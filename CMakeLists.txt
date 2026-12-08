@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(neoblue VERSION 2.0.1 LANGUAGES CXX)
+project(neoblue VERSION 2.0.2 LANGUAGES CXX)
 
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/data)
 foreach(book period-repertoire period-theory-repertoire period-gm-extended period-reviewed-repertoire)

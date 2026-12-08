@@ -16,6 +16,19 @@ Rights holders can contact the project maintainer with inquiries at [voccccc.git
 
 NeoBlue's project code is distributed under the GNU General Public License, version 3 only (`GPL-3.0-only`). This applies to the current Samsara 1.0 source archive and to Sleepwalker beginning with 2.0.1. Third-party material retains its stated license, including the derived opening data under CC BY 4.0 and the LLVM runtime notices shipped in the Windows package. [GPL-3.0 text](LICENSE)
 
+## Engine profiles
+
+In your chess GUI, open NeoBlue's UCI settings and choose **Profile**.
+
+| Profile | Settings |
+|---|---|
+| **Custom** | Edit individual UCI options. This is the default and restores your manual settings when you switch back during the same engine session. |
+| **Compatibility** | Use NeoBlue's standard engine defaults. |
+| **Historical Match** | Use the reconstructed host and chip search, deterministic virtual cluster, historical match controls, historical evaluation and endgames, and the bundled reviewed and statistical books. |
+| **Reconstructed Analysis** | Use deterministic, book-free analysis with the reconstructed host and chip evaluation, 4 MB hash, and diagnostics. |
+
+Choose a profile before starting a game. With a named profile selected, changes to individual settings are saved for Custom. The GUI's **Ponder** setting applies to every profile. Set the engine working directory to the extracted NeoBlue folder so Historical Match can load the bundled data. For manual paths or other overrides, select **Custom**.
+
 ## Build
 
 ### Windows (CMake + MinGW-w64)

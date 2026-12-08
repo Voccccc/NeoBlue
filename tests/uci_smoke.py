@@ -24,6 +24,27 @@ try:
     proc.stdin.flush()
     lines = until("uciok")
     assert any(x.startswith("id name") for x in lines)
+    assert ("option name Profile type combo default Custom var Custom var Compatibility "
+            "var Historical Match var Reconstructed Analysis") in lines
+    proc.stdin.write("setoption name Profile value Reconstructed Analysis\n")
+    proc.stdin.write("setoption name OwnBook value true\nposition startpos\ngo depth 1\n")
+    proc.stdin.flush()
+    profile_analysis = until("bestmove")
+    assert any(line.startswith("info string host_trace ") for line in profile_analysis), profile_analysis
+    assert not any("opening book" in line for line in profile_analysis), profile_analysis
+    proc.stdin.write("setoption name Profile value Historical Match\n")
+    proc.stdin.write("position startpos\ngo searchmoves g1f3 depth 1\n")
+    proc.stdin.flush()
+    profile_match = until("bestmove")
+    assert any(line.startswith("info string score_words ") for line in profile_match), profile_match
+    assert any(line.startswith("info string sp_summary ") for line in profile_match), profile_match
+    proc.stdin.write("setoption name Profile value Compatibility\n")
+    proc.stdin.write("setoption name OwnBook value false\nposition startpos\ngo depth 1\n")
+    proc.stdin.flush()
+    assert any("opening book" in line for line in until("bestmove"))
+    proc.stdin.write("setoption name Profile value Custom\nposition startpos\ngo depth 1\n")
+    proc.stdin.flush()
+    assert not any("opening book" in line for line in until("bestmove"))
     proc.stdin.write("setoption name OwnBook value false\n")
     proc.stdin.write("isready\n")
     proc.stdin.flush()
