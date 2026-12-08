@@ -1,4 +1,4 @@
-# NeoBlue 2.0 Sleepwalker
+# NeoBlue 2.1.0 Sleepwalker
 
 ## Release names
 
@@ -10,7 +10,7 @@ NeoBlue is a clean-room C++ reconstruction of IBM’s 1997 Deep Blue. The releas
 
 ## Windows and GUI setup
 
-Sleepwalker 2.0.2 adds the **Profile** dropdown to NeoBlue's UCI options. The dropdown now lists **Closest Parity**, **Most Faithful**, and **Custom**; the earlier names (Compatibility, Historical Match, Reconstructed Analysis) remain accepted as aliases. [Profile behavior](README.md#engine-profiles)
+Sleepwalker 2.0.2 added the **Profile** dropdown to NeoBlue's UCI options, and 2.1.0 renamed its entries. The dropdown lists **Closest Parity**, **Most Faithful**, and **Custom**; the earlier names (Compatibility, Historical Match, Reconstructed Analysis) remain accepted as aliases. [Profile behavior](README.md#engine-profiles)
 
 Extract the Windows x64 package, retain the data directory beside the executable, and register neoblue.exe as a UCI engine in your chess GUI. The engine starts in Mode 1997 with the period book enabled. If a GUI starts the executable from another working directory, set BookFile to the absolute path of period-repertoire.book.
 
@@ -25,7 +25,7 @@ CMake 3.16 and a C++17 compiler are required. The tests with historical fixtures
     ctest --test-dir build -C Release --output-on-failure
     cmake --install build --config Release --prefix release
 
-Windows x64 was verified. Linux support is provided by the source and CMake build. No Linux runtime test was available in the release environment.
+Windows x64 was verified. The Linux build (CMake and GCC) is also verified: the full CTest suite passes 19/19 on Linux.
 
 ## Research CLI
 

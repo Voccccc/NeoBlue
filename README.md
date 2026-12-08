@@ -4,6 +4,8 @@ NeoBlue is a standalone **UCI chess engine that reconstructs IBM’s 1997 Deep B
 
 It models how Deep Blue divided its search between host software and dedicated chess chips. The research notes cite the public evidence, and the fidelity guide identifies implementation choices that required approximation. [Research sources](RESEARCH.md) · [Historical fidelity](FIDELITY.md)
 
+Reconstruction research: [Deep Thought ancestor prior](docs/dt-ancestor-prior.md) · [Pawn-structure conversion](docs/dt-pawn-structure.md) · [Depth-profile diagnostic](docs/depth-profile-diagnostic.md) · [Out-of-sample cohort validation](docs/cohort-validation.md) · [Archival sources](docs/archival-sources.md)
+
 ## Non-affiliation and rights inquiries
 
 NeoBlue is an independent project. It is not affiliated with, endorsed by, or sponsored by IBM. References to IBM and Deep Blue identify the historical system that NeoBlue reconstructs.
@@ -168,7 +170,7 @@ Set **Cluster Simulation** to **Deterministic** or **Async** to enable Milestone
 
 ### Historical match controller
 
-Set **Mode** to **1997** and **Historical Match** to **true** for persistent game history, historical time periods, ponder handling, and per-game repertoire selection. The full sequential replay can ingest IBM clock evidence independently of NeoBlue's moves. [UCI setup and replay](MILESTONE-7.md)
+Set **Mode** to **1997** and **Historical Match** (the match-controller option, distinct from the profiles above) to **true** for persistent game history, historical time periods, ponder handling, and per-game repertoire selection. The full sequential replay can ingest IBM clock evidence independently of NeoBlue's moves. [UCI setup and replay](MILESTONE-7.md)
 
 ### Release and calibration
 
