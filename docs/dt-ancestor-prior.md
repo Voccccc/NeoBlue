@@ -75,3 +75,23 @@ mobility weight has no ancestor and stays a modern prior.
    group in both evaluators.
 3. Validate any adopted prior on the untouched 1996 / Deep Blue Jr.
    score cohorts before trusting it on 1997.
+
+## Move-agreement follow-up (2026-12-08)
+
+Static-score gains do not automatically become move gains, so the same
+two value sets were replayed at depth 3, book off, 180,000-visit cap
+(identical limits for every arm; the frozen canonical run under heavier
+limits scores 97/260):
+
+| Configuration | Default values | DT material values |
+|---|---:|---:|
+| Legacy evaluator (Closest Parity shape) | 95/252 completed | 93/251 |
+| Chip evaluator on | 89/252 completed | **91/251** |
+
+The DT prior helps exactly where it should: inside the chip evaluator
+it descends from, it improves both static scores (above) and move
+agreement (+2). In the unrelated legacy evaluator it costs 2 moves.
+Both deltas are within noise for ~250 positions — directionally
+consistent, not conclusive — and the DT values remain an experiment,
+not a shipped profile. If adopted, they belong to the chip/faithful
+configuration, not to Closest Parity.
