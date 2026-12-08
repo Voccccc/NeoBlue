@@ -453,7 +453,8 @@ def replay_holdout(args):
 
 def print_profile(args):
     profiles=read(args.file)
-    config=profiles["profiles"].get(args.name)
+    aliases=profiles.get("aliases",{})
+    config=profiles["profiles"].get(aliases.get(args.name, args.name))
     if config is None:
         raise SystemExit(f"Unknown profile: {args.name}. Available: {', '.join(profiles['profiles'])}")
     for name,value in config["options"].items():

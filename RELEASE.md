@@ -10,11 +10,11 @@ NeoBlue is a clean-room C++ reconstruction of IBM’s 1997 Deep Blue. The releas
 
 ## Windows and GUI setup
 
-Sleepwalker 2.0.2 adds the **Profile** dropdown to NeoBlue's UCI options. Choose **Historical Match**, **Reconstructed Analysis**, **Compatibility**, or **Custom**. [Profile behavior](README.md#engine-profiles)
+Sleepwalker 2.0.2 adds the **Profile** dropdown to NeoBlue's UCI options. The dropdown now lists **Closest Parity**, **Most Faithful**, and **Custom**; the earlier names (Compatibility, Historical Match, Reconstructed Analysis) remain accepted as aliases. [Profile behavior](README.md#engine-profiles)
 
 Extract the Windows x64 package, retain the data directory beside the executable, and register neoblue.exe as a UCI engine in your chess GUI. The engine starts in Mode 1997 with the period book enabled. If a GUI starts the executable from another working directory, set BookFile to the absolute path of period-repertoire.book.
 
-For the reconstructed architecture, enable Reconstructed Host, Chip Evaluation and Cluster Simulation. Use Deterministic virtual scheduling for reproducible work or Async with a fixed Cluster Seed for reproducible variations in service time. Historical Match enables the persistent match controller in Mode 1997. The standalone neoblue-asic executable exposes the lower-tree protocol for research.
+For the reconstructed architecture, enable Reconstructed Host, Chip Evaluation and Cluster Simulation. Use Deterministic virtual scheduling for reproducible work or Async with a fixed Cluster Seed for reproducible variations in service time. Most Faithful (alias Historical Match) enables the persistent match controller in Mode 1997. The standalone neoblue-asic executable exposes the lower-tree protocol for research.
 
 ## Build and test
 
