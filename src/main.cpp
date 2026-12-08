@@ -32,7 +32,7 @@
 #include "match_controller.h"
 
 #ifndef NEOBLUE_VERSION
-#define NEOBLUE_VERSION "2.0.2"
+#define NEOBLUE_VERSION "2.1.0"
 #endif
 
 namespace nb {
