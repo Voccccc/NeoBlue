@@ -203,3 +203,11 @@ python tools/prepare_opening.py cmake-endgame/neoblue.exe data/period-theory-rep
 ```
 
 [Opening and endgame benchmark](BENCHMARKS.md#pregame-review-and-endgame-knowledge)
+
+## Acknowledgments
+
+NeoBlue is a reconstruction, and it exists because other people published, released, and answered questions.
+
+- Murray Campbell, Feng-hsiung Hsu, and the Deep Blue team, for the published papers and match records this reconstruction is built from.
+- Andreas Nowatzyk, for releasing the Deep Thought evaluation code, and Tim Mann, for hosting it.
+- GM Joel Benjamin, Deep Blue's grandmaster consultant, for his 2026 correspondence clarifying his role in the 1997 match. See [docs/benjamin-correspondence.md](docs/benjamin-correspondence.md).
