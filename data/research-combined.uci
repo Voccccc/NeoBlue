@@ -1,0 +1,15 @@
+setoption name Profile value Custom
+setoption name Mode value Deterministic
+setoption name Threads value 1
+setoption name Hash value 4
+setoption name Diagnostics value true
+setoption name OwnBook value true
+setoption name BookFile value data/period-reviewed-repertoire.book
+setoption name Extended Book File value data/period-gm-extended.book
+setoption name Reconstructed Host value true
+setoption name Chip Evaluation value true
+setoption name Historical Evaluation Interactions value true
+setoption name Historical Two Part Scores value true
+setoption name Chip Multiple Or Pinned Hung Extension value true
+setoption name Chip Consecutive Hung Extension value true
+setoption name Chip Sixth Rank Pawn Extension value true

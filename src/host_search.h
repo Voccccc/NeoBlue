@@ -21,7 +21,12 @@ inline int cash(int& mine,int& theirs,int maximum) {
 
 struct Credit {
     int mine=0,theirs=0;
-    Credit child(int awarded) const { return {theirs,mine+awarded}; }
+    Credit child(int awarded,bool absolute=false) const {
+        // Reconstructed sole-reply floor, applied only to an earned award.
+        // Buy two plies without counting prior fractional credit twice.
+        const int balance=mine+awarded;
+        return {theirs,absolute && awarded ? std::max(balance,Limit+2*Quarter) : balance};
+    }
 };
 
 struct CreditSignals {
@@ -96,6 +101,7 @@ struct Trace {
     // The counters are cumulative. Depth distributions describe one iteration.
     std::atomic<uint64_t> ttHits{0},ttCutoffs{0},ttStores{0},orderHits{0},envelopeHits{0};
     std::atomic<uint64_t> cashEvents{0},quartersSpent{0},quartersAwarded{0},creditRechecks{0};
+    std::atomic<uint64_t> retained{0},absoluteTopups{0},topupQuarters{0};
     std::atomic<uint64_t> absSingular{0},singular{0},binary{0},trinary{0},offsetCommands{0};
     std::atomic<uint64_t> auxiliaryVisits{0}, inconclusiveOffsets{0}, threatTests{0},threatAwards{0},mateAwards{0},influence{0},domain{0};
     std::atomic<uint64_t> cutoffs{0},firstCutoffs{0},scouts{0},windowRechecks{0},noProgress{0};

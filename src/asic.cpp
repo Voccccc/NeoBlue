@@ -27,12 +27,14 @@ bool directlyAttacks(const Board& board, Move move) {
     return false;
 }
 
-void orderedMoves(Board& board,MoveMode mode,bool inCheck,std::vector<Move>& moves,std::vector<Move>& pseudoMoves) {
+void orderedMoves(Board& board,MoveMode mode,bool inCheck,std::vector<Move>& moves,std::vector<Move>& pseudoMoves,
+                  bool filterQuiet=false) {
     if (mode==MoveMode::Evasions && !inCheck) {
         moves.clear();
         return;
     }
     board.legal(moves,pseudoMoves,false,
+                filterQuiet?Board::MoveMode::CapturesPromotionsChecks:
                 mode==MoveMode::Captures?Board::MoveMode::CapturesAndPromotions:Board::MoveMode::All);
     moves.erase(std::remove_if(moves.begin(),moves.end(),[&](Move move) {
         const int victim=captureKind(board,move);
@@ -315,7 +317,10 @@ class Search {
                 return true;
             }
         }
-        orderedMoves(board,mode,check,moves,pseudoMoves);
+        // Use the made position in legal generation to detect discovered and
+        // castling checks too. Repetition candidates must survive arbitration.
+        const bool filtered=controls.filterQuiet && q && !check && quietChecks && !tryRepeat;
+        orderedMoves(board,mode,check,moves,pseudoMoves,filtered);
         for (Move move : moves) {
             if (tryRepeat && mode!=MoveMode::Attacks) {
                 const auto drawScore=repetitionMove(board,move);
@@ -330,7 +335,7 @@ class Search {
             const auto undo=board.make(move);
             auto child=branch;
             if (quiet) {
-                const int kind=board.inCheck(board.side)?
+                const int kind=(filtered || board.inCheck(board.side))?
                     checkClass(board,move,child.mating[side],child.singular[side],image.weights):0;
                 if (!kind) { board.unmake(move,undo); continue; }
                 if (kind==1) { --child.mating[side]; ++result.counts.mating; }

@@ -18,6 +18,10 @@ Rights holders can contact the project maintainer with inquiries at [voccccc.git
 
 NeoBlue's project code is distributed under the GNU General Public License, version 3 only (`GPL-3.0-only`). This applies to the current Samsara 1.0 source archive and to Sleepwalker beginning with 2.0.1. Third-party material retains its stated license, including the derived opening data under CC BY 4.0 and the LLVM runtime notices shipped in the Windows package. [GPL-3.0 text](LICENSE)
 
+## Sleepwalker 2.2.0
+
+For the closest reconstruction of the 1997 match, choose **Most Faithful**. In a depth-three replay of all six games, it matched 114 of 260 recorded moves, up from 106 in 2.1.1. It lost two matches on the separate 101-position Deep Blue Junior comparison. [Paired results and limitations](BENCHMARKS.md#sleepwalker-220)
+
 ## Engine profiles
 
 In your chess GUI, open NeoBlue's UCI settings and choose **Profile**.
@@ -25,12 +29,12 @@ In your chess GUI, open NeoBlue's UCI settings and choose **Profile**.
 | Profile | Settings |
 |---|---|
 | **Custom** | Edit individual UCI options. This is the default and restores your manual settings when you switch back during the same engine session. |
-| **Closest Parity** | NeoBlue's standard engine defaults. This profile agrees most often with the moves Deep Blue actually played in 1997 (97 of 260 at depth 3, book off), even though it uses the least of the reconstructed hardware model. |
-| **Most Faithful** | Every reconstructed system on: host and chip search, deterministic virtual cluster, historical match controls, historical evaluation and endgames, and the bundled reviewed and statistical books. It is the closest model of how Deep Blue worked, and agrees with the historical record less often than Closest Parity. That gap is the current state of the evidence, not a bug. |
+| **Closest Parity** | Compatibility search with the reviewed repertoire and pre-match statistical book. Matched 110/260 rematch moves and 37/101 Junior moves at depth three. |
+| **Most Faithful** | Reconstructed host, chip search and evaluation, virtual cluster, historical clocks, match state, endgame knowledge and both books. Includes extra chip extensions, reply forecasts and cross-turn memory. |
 
 The pre-rename profile names (Compatibility, Historical Match, Reconstructed Analysis) are still accepted as aliases. Reconstructed Analysis — deterministic, book-free analysis with the reconstructed host and chip evaluation, 4 MB hash, and diagnostics — remains available by name and in the research profiles file, but is no longer listed in the dropdown.
 
-Choose a profile before starting a game. With a named profile selected, changes to individual settings are saved for Custom. The GUI's **Ponder** setting applies to every profile. Set the engine working directory to the extracted NeoBlue folder so Most Faithful can load the bundled data. For manual paths or other overrides, select **Custom**.
+Choose a profile before starting a game. With a named profile selected, changes to individual settings are saved for Custom. The GUI's **Ponder** setting applies to every profile. Keep the data folder beside the executable. Both named presets look there first, then in the working directory. For manual paths or other overrides, select **Custom**.
 
 ## Build
 
@@ -42,7 +46,7 @@ cmake --build cmake-build --config Release
 ctest --test-dir cmake-build --output-on-failure
 ```
 
-The checked-in-workspace executable is `neoblue.exe` (built with the available C++17 compiler). To use Microsoft's compiler, run CMake from a Visual Studio Developer PowerShell and omit `-G "MinGW Makefiles"`.
+The Windows release includes `neoblue.exe`. To use Microsoft's compiler, run CMake from a Visual Studio Developer PowerShell and omit `-G "MinGW Makefiles"`.
 
 ### Linux
 
@@ -154,6 +158,8 @@ Run `python tests/accuracy_benchmark.py ./neoblue.exe --output cmake-build/accur
 
 `Chip Square Arbitration` enables the two-stage chip move order. `Chip Mating Checks` and `Chip Singular Checks` set separate per-side, per-line quiet-check budgets. Each defaults to one and accepts zero to disable that class. The trace script exposes corresponding flags for comparing the settings.
 
+The research build enables **Chip Quiet Filter** by default. It skips sorting quiet non-checks when the ASIC cannot use them. Both check budgets still apply. To test forced responses, choose **Custom**, enable **Reconstructed Host** and **Historical Extensions**, then enable **Host Retain Forced** and **Host Absolute Replies**. The first keeps a sole legal reply on the host at the four-ply boundary. The second lets a qualifying sole reply earn a two-ply extension within the search cap. Both are experimental and off by default. See the [results and limitations](FORCED.md).
+
 `Deep Blue Rook Files` enables the rook-file table, including pawn levers and file pressure near the king. Disable it or pass `--legacy-rook-files` to the trace script to compare with the previous flat file bonuses. Supplying the move history lets NeoBlue use known castling directions in the rook-file score.
 
 `Historical Extensions` enables the chip-root offset tests and the additional host credit rules. `Chip Root Alternatives` limits the qualifying root group to one, two, or three candidates, with zero disabling chip-root extensions. `Chip Job Nodes` sets the per-probe software-visit limit before work returns to the host. Its default is 8,000 and zero disables the limit. For a baseline trace, use `--legacy-extensions --chip-job-nodes 0`.
@@ -167,6 +173,14 @@ This is a usable engine and an executable historical model, but not a claim of e
 ### Virtual RS/6000 SP cluster
 
 Set **Cluster Simulation** to **Deterministic** or **Async** to enable Milestone 6. One search thread models 30 SP nodes and 480 logical ASIC lanes. **Cluster Telemetry** exposes every node and lane. **Cluster Budget ms** sets an optional simulated time limit independently of the computer's speed. **Off** preserves unrestricted execution and the previous default. [Setup, timing assumptions and benchmarks](MILESTONE-6.md)
+
+### Persistent search memory
+
+**Most Faithful** enables **Resume**. For manual control select **Custom**, enable **Reconstructed Host**, and choose **Search Memory**. **Off** starts fresh, **Hints** reuses the predicted line for move ordering, and **Resume** can also skip early iterations. Send full move histories and keep the engine running between turns. **Clear Hash** or a new game clears the continuation. [Evidence and tests](MEMORY.md)
+
+### Opponent forecasts
+
+When the match controller needs a reply after a book move or lacks a legal search prediction, it can use a unique positive statistical leader. Only automatic-play candidates can bypass search on NeoBlue’s turn. Enable **Ponder** in the GUI to use predictions during the opponent’s time. The research command `bookforecast` reports the current board’s predicted book move, or a dash if none qualifies.
 
 ### Historical match controller
 

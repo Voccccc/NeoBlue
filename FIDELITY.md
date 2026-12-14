@@ -26,3 +26,19 @@
 Three additional first-quiescence chip controls are available from the reconstructed host. IBM documents the triggers. Their precise detectors and match-time settings remain uncertain, so the switches default to off. [Extension controls](RESEARCH.md#chip-extension-controls)
 
 NeoBlue 2.0 preserves verified mechanics and exposes estimated parameters explicitly. The 24 cp filter passed the training threshold and failed the held-out gate. Selected variants remain research profiles, with no change to the reconstructed or compatibility priors. The evidence does not identify a unique set of evaluation, extension, ordering or scheduling values. [Milestone 8](MILESTONE-8.md)
+
+## Scope of the depth-three result
+
+[Paired experiments](AGREEMENT.md) show that the highest rematch count depends on opening preparation and fails to transfer consistently to Junior. The three additional chip controls are documented capabilities with uncertain match settings.
+
+[The optional pin model](BOUNDARY.md) uses speculative net pressure and geometric defense. Its game-split results are mixed. The check-budget ablation is diagnostic only.
+
+[Host forced replies](FORCED.md) remain experimental. The enabled quiet filter preserves the reconstructed search tree in paired tests.
+
+## [Persistent search memory](MEMORY.md)
+
+Cross-turn prediction is evidenced. The move-only cache, exact history gate and restart formula are reconstructed. Prior numeric bounds are discarded.
+
+## Sleepwalker 2.2.0
+
+IBM logs show book and hash predictions. A unique positive statistical leader is a reconstructed fallback when direct book choices and an existing search line cannot supply a reply. Its bonus never authorizes automatic play. The three extra chip triggers model a sixth-rank passer, multiple or pinned hanging pieces and a piece hanging on consecutive turns. Their exact original thresholds and activation masks remain uncertain. See [chip protocol](MILESTONE-4.md), [search starts](SEARCH-STARTS.md) and [paired evidence](BENCHMARKS.md#sleepwalker-220).

@@ -90,3 +90,21 @@ The builder uses modern Syzygy files offline as a chess-result oracle. NeoBlue r
 ## Pregame repertoire review
 
 IBM's grandmasters selected lines and checked their repertoire with Deep Blue in overnight runs. NeoBlue's review tool replays the line history, searches every curated candidate and compares it with the unrestricted leader at a fixed depth and visit limit. It exports completed candidates inside a configurable margin for use with the existing repertoire and override machinery. The margin is a reconstruction choice. IBM's overnight commands and results, Kasparov-specific preparations and private per-game selections remain unavailable. [Deep Blue §8.1](https://www.sjeng.org/ftp/deepblue.pdf#page=22) · [Opening reconstruction](MILESTONE-2.md)
+
+## Search leaders and sibling positions
+
+[The agreement investigation](AGREEMENT.md) aligns matched predictions with on-clock search rows, checks the cleaned transcripts and compares static changes across 82 pairs of actual and predicted replies.
+
+[Pin pressure and delayed extensions](BOUNDARY.md) compare the published pin table and dual-credit algorithm with observed chip and host behavior.
+
+[Forced-reply trials](FORCED.md) distinguish the published two-ply possibility from the experimental trigger, credit floor and dispatch rule.
+
+[Cross-turn evidence](SEARCH-STARTS.md) recovers nominal starts, prediction sources, restart diagnostics and job occupancy from all six full logs.
+
+## [Persistent search memory](MEMORY.md)
+
+The [archived starts](SEARCH-STARTS.md) motivate restoring predicted lines. Using completed depth minus three is a testable approximation.
+
+## Sleepwalker 2.2.0
+
+The [forecast study](SEARCH-STARTS.md) and [controlled comparison](AGREEMENT.md) motivate the named profile changes. The [correspondence with GM Joel Benjamin](docs/benjamin-correspondence.md) distinguishes his opening and laboratory work from Campbell’s statistical book. No match-specific intervention is encoded. [Release measurements](BENCHMARKS.md#sleepwalker-220).

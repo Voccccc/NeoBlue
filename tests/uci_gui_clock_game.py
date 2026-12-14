@@ -61,6 +61,12 @@ try:
         assert elapsed < 30, f"move took {elapsed:.1f} s on a 60 s clock"
         moves.append(best.split()[1])
         moves.append(reply)
+    # Ensure a longer book cannot accidentally bypass the clock test.
+    send("ucinewgame")
+    send("position startpos moves a2a3 h7h6 b2b3 g7g6")
+    send("go movetime 350")
+    assert wait_for("info string search_memory ", 10), "expected reconstructed search after book"
+    assert wait_for("bestmove ", 10), "live search exceeded GUI timeout"
     send("quit")
     print("gui clock game ok:", " ".join(moves))
 finally:

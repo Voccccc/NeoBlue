@@ -54,6 +54,38 @@ bool selfTest() {
     command.controls.matingChecks={1,0};
     const auto qmate=execute(board,image,command);
     if (!require(qmate.state==State::AtLeast && qmate.counts.mating>0,"quiescence mating checks")) return false;
+    for (const char* fen : {
+             "7k/5K2/6Q1/8/8/8/8/8 w - - 0 1",
+             "4k3/8/8/8/8/8/4B3/4R1K1 w - - 0 1",
+             "5k2/8/8/8/8/8/8/4K2R w K - 0 1",
+             "k7/6P1/8/8/8/8/8/7K w - - 0 1",
+             "k7/8/8/3pP3/8/8/8/7K w - d6 0 1",
+             "7k/8/5K2/8/8/8/8/7R b - - 0 1"}) {
+        Board test;
+        test.setFen(fen);
+        std::vector<Move> all,filtered;
+        test.legal(all);
+        test.legal(filtered,false,Board::MoveMode::CapturesPromotionsChecks);
+        for (Move move : all) {
+            auto undo=test.make(move,false);
+            const bool expected=move.promo || undo.captured || test.inCheck(test.side);
+            test.unmake(move,undo);
+            if (!require(has(filtered,moveUci(move))==expected,"quiet filter candidate set")) return false;
+        }
+        const chip_eval::Image config(test,EvalParams{});
+        for (int threshold : {-100,0,500,Mate-1}) {
+            Command q;
+            q.depth=0;
+            q.threshold=threshold;
+            q.nodeLimit=200000;
+            q.controls.filterQuiet=false;
+            auto before=execute(test,config,q);
+            q.controls.filterQuiet=true;
+            auto after=execute(test,config,q);
+            if (!require(before.complete() && before.state==after.state && before.witness==after.witness
+                         && before.counts.nodes()==after.counts.nodes(),"filtered quiescence preserves tree")) return false;
+        }
+    }
     command.controls.matingChecks={0,1};
     if (!require(execute(board,image,command).state==State::Below,"separate side budgets")) return false;
     command.controls.matingChecks={0,0};

@@ -452,9 +452,14 @@ def replay_holdout(args):
         print(name,{k:v for k,v in values.items() if k!="positions"})
 
 def print_profile(args):
-    profiles=read(args.file)
+    profiles=read(args.file or PROFILE)
     aliases=profiles.get("aliases",{})
-    config=profiles["profiles"].get(aliases.get(args.name, args.name))
+    key=aliases.get(args.name, args.name)
+    # The legacy file retains its original calibration parameters for explicit replays.
+    if args.file is None and key in ("closest-parity", "most-faithful"):
+        print("setoption name Profile value " + key.replace("-", " ").title())
+        return
+    config=profiles["profiles"].get(key)
     if config is None:
         raise SystemExit(f"Unknown profile: {args.name}. Available: {', '.join(profiles['profiles'])}")
     for name,value in config["options"].items():
@@ -481,7 +486,7 @@ def main():
     validate.add_argument("--jobs",type=int,default=2)
     profile=commands.add_parser("profile",help="emit UCI commands for a saved profile")
     profile.add_argument("name")
-    profile.add_argument("--file",type=Path,default=PROFILE)
+    profile.add_argument("--file",type=Path,help="use an explicit archived profile file")
     args=parser.parse_args()
     if args.command=="profile":
         print_profile(args)

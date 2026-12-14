@@ -1,4 +1,8 @@
-# NeoBlue 2.1.0 Sleepwalker
+# NeoBlue 2.2.0 Sleepwalker
+
+Both named profiles now use the pregame-reviewed repertoire and the statistical book. Most Faithful enables three reconstructed chip extensions, restores legal continuations and can forecast an opponent reply below the automatic-play threshold. Custom retains its original defaults. The live GUI clock fix from 2.1.1 is included.
+
+[Benchmark comparison](BENCHMARKS.md#sleepwalker-220) · [Search memory](MEMORY.md) · [Chip and host experiments](FORCED.md) · [IBM predictions](SEARCH-STARTS.md)
 
 ## Release names
 
@@ -12,7 +16,7 @@ NeoBlue is a clean-room C++ reconstruction of IBM’s 1997 Deep Blue. The releas
 
 Sleepwalker 2.0.2 added the **Profile** dropdown to NeoBlue's UCI options, and 2.1.0 renamed its entries. The dropdown lists **Closest Parity**, **Most Faithful**, and **Custom**; the earlier names (Compatibility, Historical Match, Reconstructed Analysis) remain accepted as aliases. [Profile behavior](README.md#engine-profiles)
 
-Extract the Windows x64 package, retain the data directory beside the executable, and register neoblue.exe as a UCI engine in your chess GUI. The engine starts in Mode 1997 with the period book enabled. If a GUI starts the executable from another working directory, set BookFile to the absolute path of period-repertoire.book.
+Extract the Windows x64 package, retain the data directory beside the executable, and register neoblue.exe as a UCI engine in your chess GUI. The engine starts in Mode 1997 with the period book enabled. The two named presets look beside the executable first. In Custom, use absolute paths if your GUI sets a different working directory.
 
 For the reconstructed architecture, enable Reconstructed Host, Chip Evaluation and Cluster Simulation. Use Deterministic virtual scheduling for reproducible work or Async with a fixed Cluster Seed for reproducible variations in service time. Most Faithful (alias Historical Match) enables the persistent match controller in Mode 1997. The standalone neoblue-asic executable exposes the lower-tree protocol for research.
 
@@ -25,11 +29,11 @@ CMake 3.16 and a C++17 compiler are required. The tests with historical fixtures
     ctest --test-dir build -C Release --output-on-failure
     cmake --install build --config Release --prefix release
 
-Windows x64 was verified. The Linux build (CMake and GCC) is also verified: the full CTest suite passes 19/19 on Linux.
+The 2.2.0 Windows x64 build passed 23/23 CTest cases. Linux has not been retested for 2.2.0.
 
 ## Research CLI
 
-From the checkout, run tools/research.py. In the installed package, run research/research.py. The profile subcommand prints UCI options for the chosen preset.
+From the checkout, run tools/research.py. In the installed package, run research/research.py. The profile subcommand selects current GUI presets by name. Pass --file data/neoblue-2.0-profiles.json to reproduce archived settings.
 
     python -m pip install python-chess==1.999
     python tools/research.py profile --help

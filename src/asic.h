@@ -28,6 +28,7 @@ struct Controls {
     int repeatMatches=1;
     bool nearRepetition=true, rules=true, rom=true, ignoreStalemate=false;
     bool noProgress=false, drawTies=true, kpkRom=true;
+    bool filterQuiet=true;
 };
 
 struct Command {

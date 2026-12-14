@@ -640,7 +640,15 @@ static void evaluatePins(const Board& board, const Image& image, const Attacks& 
                 }
                 if (sideOf(piece)==-sign && (pinner==QUEEN || pinner==(ray<4?ROOK:BISHOP))) {
                     const int victim=typeOf(board.sq[pinned]);
-                    const int pressure=std::min(3,attacks.on[enemy][pinned].pressure);
+                    int pressure=std::min(3,attacks.on[enemy][pinned].pressure);
+#ifdef NEOBLUE_PIN_TRIAL
+                    // Appendix A specifies pin strength and pressure, but not their encoding.
+                    // Test net pressure using the existing square-control signals. A defended
+                    // anchor worth less than its attacker is a poor relative pin.
+                    if (type!=KING && pinner>type && attacks.any(side,target)) break;
+                    pressure=std::clamp(attacks.on[enemy][pinned].pressure
+                                        -attacks.on[side][pinned].pressure,0,3);
+#endif
                     const int index=32*int(type==KING)+64*int(victim>=ROOK)+8*pressure
                         +4*int(attacks.any(side,pinned))+std::min(3,pinner-BISHOP);
                     delta.ram[Pinned]-=sign*image.read(Pinned,side,index);

@@ -174,7 +174,7 @@ struct Board {
         }
         return hash(false);
     }
-    enum class MoveMode { All, CapturesAndPromotions };
+    enum class MoveMode { All, CapturesAndPromotions, CapturesPromotionsChecks };
 
     void pseudo(std::vector<Move>& out, MoveMode mode=MoveMode::All) const {
         out.clear(); const int us=side;
@@ -182,7 +182,7 @@ struct Board {
         static const int dirs[8]={16,-16,1,-1,15,17,-15,-17};
         auto add = [&](int from, int to, int promo=0) {
             const bool enPassant = to == ep && sq[from] == us * PAWN && (from & 7) != (to & 7);
-            if (mode == MoveMode::All || promo || sq[to] || enPassant)
+            if (mode != MoveMode::CapturesAndPromotions || promo || sq[to] || enPassant)
                 out.push_back(Move{uint8_t(from), uint8_t(to), uint8_t(promo)});
         };
         for(int s=0;s<128;++s){if(s&0x88){s+=7;continue;}int p=sq[s];if(!p||sideOf(p)!=us)continue;int t=typeOf(p);
@@ -201,7 +201,8 @@ struct Board {
         const int us=side;
         for (Move move : pseudoMoves) {
             const auto undo=make(move,false);
-            const bool legal=!inCheck(us);
+            const bool keep=mode!=MoveMode::CapturesPromotionsChecks || undo.captured || move.promo || inCheck(-us);
+            const bool legal=keep && !inCheck(us);
             unmake(move,undo);
             if (!legal) continue;
             out.push_back(move);

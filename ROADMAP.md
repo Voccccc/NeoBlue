@@ -31,3 +31,21 @@ The baseline and audit are versioned. Use `git --git-dir=.neoblue-history --work
 The experimental evaluation and score profiles now connect rook-file pressure to castling-aware king safety and carry draw and endgame tie-breaks across the host and ASIC boundary. Exact numerical weights and raw hardware score codes remain open. [Evidence](RESEARCH.md#evaluation-interactions-and-two-part-scores) · [Paired benchmark](BENCHMARKS.md#evaluation-and-score-experiment)
 
 The pregame review tool now produces a searched repertoire from independent period lines. The optional endgame pack adds separate four- and five-piece software probes and chip draw assertions, with six-piece host imports supported. The original reviewed repertoire, exact ROM bits and full disk coverage remain open. [Endgame evidence](RESEARCH.md#endgame-databases-and-chip-roms) · [Opening evidence](RESEARCH.md#pregame-repertoire-review)
+
+## Next controlled search experiment
+
+Use [the sibling-position study](AGREEMENT.md) to test quiet decisions on unplayed IBM ponder branches before and after the host handoff. Keep early leader agreement separate from final decisions.
+
+[The completed boundary study](BOUNDARY.md) found no credit cash events on its completed iterations. Next test forced single replies and repeated forcing paths through the host handoff.
+
+[Forced-reply testing](FORCED.md) now covers synthetic single responses, repeated credit and the four-ply boundary. The remaining Junior discrepancy is excessive combined depth even when no forced reply activates.
+
+[Search-start priorities](SEARCH-STARTS.md) include safe continuation hints across turns, separate opponent forecasts and measured worker occupancy.
+
+## [Persistent search memory](MEMORY.md)
+
+Implemented move hints and optional higher restarts. Next measure clock-limited starts and natural prediction hits at deeper budgets.
+
+## Sleepwalker 2.2.0
+
+Shipped named-profile preparation, chip extensions, legal search memory and speculative book replies. Next measure full clock-limited ponder misses and the distribution of restart depths. Keep the sole-reply experiments off by default pending stronger evidence.

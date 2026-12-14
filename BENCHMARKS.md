@@ -1,5 +1,30 @@
 # Historical reconstruction benchmarks
 
+## Sleepwalker 2.2.0
+
+[2.1.1 release replay](data/release-211.json.gz) and [2.2.0 release replay](data/release-220.json.gz) use the actual Windows executables, one UCI process per game and profile, full PGN prefixes, no live pondering, depth three and a three-million-node ceiling per turn. These are named presets with books enabled. The legacy 97/260 control disables books and uses different settings.
+
+| Preset and sample | 2.1.1 | 2.2.0 | Gained | Lost |
+|---|---:|---:|---:|---:|
+| Closest Parity, 1997 rematch | 100/260 | 110/260 | 11 | 1 |
+| Most Faithful, 1997 rematch | 106/260 | 114/260 | 11 | 3 |
+| Closest Parity, Junior | 35/101 | 37/101 | 2 | 0 |
+| Most Faithful, Junior | 34/101 | 32/101 | 1 | 3 |
+
+Closest Parity moved from 8/9 to 12/16 direct book matches and from 92/251 to 98/244 searched matches. Changes to book coverage also change the search cohort. Most Faithful held the same 16 direct choices and 12 matches. Searched matches rose from 94/244 to 102/244. In Game 1 move 21 the new preset returned a legal fallback before finishing depth three. Both versions missed that move. On the 259 mutually completed decisions the comparison is 106 versus 114. All other profile runs completed every decision.
+
+Most Faithful gained 1, 0, 3, 0, 3 and 1 net matches in game order. Its exact move plus predicted reply agreed with 40 then 51 historical pairs out of 254 turns with another machine turn. Both plies must match. This includes changes to the first move. The previous [combined experiment](AGREEMENT.md) reproduced all 361 new Most Faithful decisions without memory. Do not attribute the move gain to memory. The three extra chip extensions have a cost in visits and the Junior result regressed. Junior used different hardware. Both samples informed earlier research and neither establishes general strength or blind accuracy.
+
+[IBM book starts](SEARCH-STARTS.md) give a separate behavioral check. On 59 archived opponent roots the engine produced 36 forecasts. Of those, 31 matched IBM’s guess and 23 matched the reply played. The offline direct-only proxy produced 10 guesses and matched 10 IBM predictions. Actual GUI opportunities depend on the move chosen, existing search line and ponder settings. These misses can cost time. The engine reads no historical game records for play.
+
+From the source root with Python 3.12 and python-chess, substitute paths to the two unpacked releases.
+
+    python tests/release_replay.py OLD data/release-211.json.gz
+    python tests/release_replay.py NEW data/release-220.json.gz
+    python tests/release_report.py data/release-211.json.gz data/release-220.json.gz
+    python tests/book_forecast.py NEW
+
+
 The frozen search reference is [Milestone 1](MILESTONE-1.md). It adds exhaustive legal-move rankings at depths 2 and 3, an original-log PV comparison, separate book and search cohorts, and a repeated run over all 260 positions.
 
 The tagged baseline recorded 97/260 rematch, 33/101 Junior, 106/287 Deep Blue I, and 38/89 prototype exact matches at completed depth 3, book off. The prototype had one incomplete position. The two Junior depth anchors completed iterations 5 and 4 respectively at five million software visits each. The published comparisons start at iteration 6.
@@ -139,3 +164,15 @@ Separately, precomputing the existing position keys and reusing move buffers red
 All 36 standalone ASIC probe records matched, including seven visit-limit stops. The default depth-three replay reproduced all 260 frozen records, with 97 matching moves. All 19 Windows tests passed.
 
 With historical evaluation interactions, two-part scores and historical endgames enabled, the book-off depth-three control completed 254 of 260 positions at 180,000 visits each. Enabling all three extra extensions completed 235. On those same 235 positions, agreement rose from 82 to 89, gaining ten matches and losing three. The results support further testing of the switches individually. The exact 1997 settings remain unknown. [Paired replay, timings and depth traces](data/chip-extension-comparison.json.gz)
+
+## Agreement investigation on 2.0.2
+
+[Controlled replay and failed experiments](AGREEMENT.md) reproduce 97/260. Reviewed and statistical books yield 110/260 and 37/101 on Junior. The combined experimental settings yield 114/260 and 32/101 after retrying incomplete searches. The release defaults remain unchanged.
+
+[Host boundary and pin trials](BOUNDARY.md) compare 82 sibling pairs, 361 depth-three decisions and three deeper arms on the same 30 roots, followed by ten higher-budget searches.
+
+[Forced replies and quiet filtering](FORCED.md) preserve the 361 shallow reconstructed records with filtering enabled. The host experiment activated on one sampled root and cost one completed iteration.
+
+## [Persistent search memory](MEMORY.md)
+
+Both no-book depth-three arms scored 90/260. Seven deeper predicted continuations with legal hints took 3.4% fewer nodes in aggregate through their last completed iterations. Decisions were unchanged.
